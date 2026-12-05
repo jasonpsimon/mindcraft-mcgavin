@@ -66,24 +66,21 @@ export const equip = wrapSkill('equip', _impl_equip);
 // === replaceBrokenArmor ===
 // BT-25 (2026-04-19): durability-aware armor replacement
 
-// Armor tiers: 0-indexed, -1 for non-armor items.
-// leather=0, chainmail=1, iron=1, golden=2, diamond=3, netherite=4
-const _ARMOR_TIER_MAP = { leather: 0, chainmail: 1, iron: 1, golden: 2, diamond: 3, netherite: 4 };
-
-export function _armorTier(itemName) {
-    if (!itemName) return -1;
-    for (const [prefix, rank] of Object.entries(_ARMOR_TIER_MAP)) {
-        if (itemName.startsWith(prefix + '_')) return rank;
-    }
-    return -1;
-}
-
+const ARMOR_TIERS = { leather: 1, chainmail: 2, iron: 3, golden: 4, diamond: 5, netherite: 6 };
 const ARMOR_PIECES = [
     { slot: 5, bodyPart: 'head',  suffix: 'helmet' },
     { slot: 6, bodyPart: 'torso', suffix: 'chestplate' },
     { slot: 7, bodyPart: 'legs',  suffix: 'leggings' },
     { slot: 8, bodyPart: 'feet',  suffix: 'boots' },
 ];
+
+function _armorTier(itemName) {
+    if (!itemName) return 0;
+    for (const [prefix, rank] of Object.entries(ARMOR_TIERS)) {
+        if (itemName.startsWith(prefix + '_')) return rank;
+    }
+    return 0;
+}
 
 async function _impl_replaceBrokenArmor(bot) {
     /**
@@ -114,7 +111,7 @@ async function _impl_replaceBrokenArmor(bot) {
 
         // Search inventory for same-or-better-tier replacement (skip equipped slot).
         let best = null;
-        let bestRank = -1;
+        let bestRank = 0;
         for (let i = 0; i < bot.inventory.slots.length; i++) {
             if (i === piece.slot) continue;
             const item = bot.inventory.slots[i];
@@ -144,8 +141,8 @@ async function _impl_replaceBrokenArmor(bot) {
         }
 
         // No replacement in inventory — try to craft same-tier piece.
-        if (equippedTier >= 0) {
-            const tierName = Object.entries(_ARMOR_TIER_MAP).find(([, r]) => r === equippedTier)?.[0];
+        if (equippedTier > 0) {
+            const tierName = Object.entries(ARMOR_TIERS).find(([, r]) => r === equippedTier)?.[0];
             if (!tierName) continue;
             const craftName = `${tierName}_${piece.suffix}`;
             log(bot, `[ReplaceArmor] No spare ${piece.suffix} in inventory — attempting to craft ${craftName}`);

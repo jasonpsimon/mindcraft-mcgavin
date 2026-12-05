@@ -105,6 +105,14 @@ const SOLID_GROUND_BLOCKS = new Set([
  * @returns {Promise<boolean>} true if action succeeded
  */
 export async function useToolOnBlock(bot, toolName, block) {
+    /**
+     * Use a tool on a specific block.
+     * @param {MinecraftBot} bot
+     * @param {string} toolName - item name of the tool to equip, or "hand" for no tool.
+     * @param {Block} block - the block reference to use the tool on.
+     * @returns {Promise<boolean>} true if action succeeded
+     */
+
     const distance = toolName === 'water_bucket' && block.name !== 'lava' ? 1.5 : 2;
     await goToPosition(bot, block.position.x, block.position.y, block.position.z, distance);
     await bot.lookAt(block.position.offset(0.5, 0.5, 0.5));

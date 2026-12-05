@@ -5,6 +5,7 @@ import settings from "../../../../settings.js";
 import { withBotLock } from '../../bot_mutex.js';
 import { wrapSkill } from '../../../observability/skill_lifecycle.js';
 import { log } from './_shared.js';
+import { getDiscardSuggestions } from '../../../utils/inventory_utils.js';
 // cross-domain: crafting calls these during complex recipes
 import { placeBlock, collectBlock } from './blocks.js';
 import { goToNearestBlock } from './movement.js';
@@ -61,7 +62,15 @@ async function _impl_craftRecipe(bot, itemName, num=1) {
     }
     if (!recipes || recipes.length === 0) {
         const missingItems = Object.entries(mc.getItemCraftingRecipes(itemName)[0][0]).map(([key, value]) => `${key}: ${value}`).join(', ');
-        let hint = `You do not have the resources to craft a ${itemName}. It requires: ${missingItems}. Use !collectBlocks to gather the missing items.`;
+        const emptySlots = bot.inventory.emptySlotCount();
+        let hint = `You do not have the resources to craft a ${itemName}. It requires: ${missingItems}.`;
+        if (emptySlots === 0) {
+            const currentGoal = bot._goalHint || null;
+            const { message: discardAdvice } = getDiscardSuggestions(bot, 5, currentGoal);
+            hint += ` Your inventory is FULL (0 empty slots). ${discardAdvice} Then use !collectBlocks to gather what you need.`;
+        } else {
+            hint += ` Use !collectBlocks to gather the missing items.`;
+        }
         log(bot, hint);
         if (placedTable) {
             await collectBlock(bot, 'crafting_table', 1);

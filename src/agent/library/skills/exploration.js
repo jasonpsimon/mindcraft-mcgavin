@@ -119,28 +119,18 @@ export function scanForCaverns(bot, radius = 100, depthBelow = 30) {
 }
 
 /**
- * OPT-F: shared yaw-to-cardinal snapping (full object form, module-private).
- * Minecraft yaw: 0 = south (+Z), pi/2 = west (-X), pi = north (-Z), 3pi/2 = east (+X).
- * Snap to the nearest cardinal at pi/4 bounds.
+ * OPT-F: shared yaw-to-cardinal snapping. Previously duplicated inline in
+ * _impl_digDown and _impl_digUp. Minecraft yaw: 0 = south (+Z), pi/2 = west (-X),
+ * pi = north (-Z), 3pi/2 = east (+X). Snap to the nearest cardinal at pi/4 bounds.
  * @param {number} yaw - bot.entity.yaw
  * @returns {{dx: number, dz: number, name: 'south'|'west'|'north'|'east'}}
  */
-function _yawToCardinalFull(yaw) {
+function _yawToCardinal(yaw) {
     const normalized = ((yaw % (2 * Math.PI)) + (2 * Math.PI)) % (2 * Math.PI);
     if (normalized >= 5.5 || normalized < 0.785) return { dx: 0, dz: 1, name: 'south' };
     if (normalized < 2.356) return { dx: -1, dz: 0, name: 'west' };
     if (normalized < 3.927) return { dx: 0, dz: -1, name: 'north' };
     return { dx: 1, dz: 0, name: 'east' };
-}
-
-/**
- * Convert a Minecraft yaw angle to the nearest cardinal direction name.
- * Exported for unit testing.
- * @param {number} yaw - bot.entity.yaw
- * @returns {'south'|'west'|'north'|'east'}
- */
-export function _yawToCardinal(yaw) {
-    return _yawToCardinalFull(yaw).name;
 }
 
 async function _impl_digDown(bot, distance = 10) {
@@ -211,7 +201,7 @@ async function _impl_digDown(bot, distance = 10) {
     }
 
     // OPT-F: yaw-to-cardinal via shared helper.
-    const { dx, dz, name: dirName } = _yawToCardinalFull(bot.entity.yaw);
+    const { dx, dz, name: dirName } = _yawToCardinal(bot.entity.yaw);
 
     let currentPos = bot.entity.position.floored();
     let descended = 0;
@@ -383,7 +373,7 @@ async function _impl_digUp(bot, distance = 10) {
     }
 
     // OPT-F: yaw-to-cardinal via shared helper.
-    const { dx, dz, name: dirName } = _yawToCardinalFull(bot.entity.yaw);
+    const { dx, dz, name: dirName } = _yawToCardinal(bot.entity.yaw);
 
     let currentPos = bot.entity.position.floored();
     let ascended = 0;

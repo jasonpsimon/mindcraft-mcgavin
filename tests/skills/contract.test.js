@@ -9,7 +9,7 @@ const PUBLIC_EXPORTS = [
   // Combat
   'attackNearest', 'attackEntity', 'defendSelf',
   // Blocks
-  'collectBlock', 'pickupNearbyItems', 'breakBlockAt', 'placeBlock', 'autoBreakStuckPlant',
+  'collectBlock', 'pickupNearbyItems', 'breakBlockAt', 'placeBlock', 'autoBreakStuckPlant', 'useToolOnBlock',
   // Inventory
   'equip', 'replaceBrokenArmor', 'safeToss', 'safeTossBatch',
   'discard', 'putInChest', 'takeFromChest', 'viewChest', 'giveToPlayer',
@@ -30,8 +30,12 @@ const PUBLIC_EXPORTS = [
 ];
 
 describe('skills.js public API contract', () => {
-  it('exports exactly 56 public symbols', () => {
-    expect(PUBLIC_EXPORTS).toHaveLength(56);
+  it('exports exactly 57 public symbols', () => {
+    expect(PUBLIC_EXPORTS).toHaveLength(57);
+  });
+
+  it('exports only the public API', () => {
+    expect(Object.keys(skills).sort()).toEqual([...PUBLIC_EXPORTS].sort());
   });
 
   it.each(PUBLIC_EXPORTS)('exports %s as a function', (name) => {

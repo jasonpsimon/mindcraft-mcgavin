@@ -400,6 +400,7 @@ const PLAYER_CHARACTERISTIC_BLOCKS = [
     'blue_concrete',
     'brown_concrete',
     'green_concrete',
+    'red_concrete',
     'black_concrete',
     // Redstone mechanisms
     'redstone_lamp',
