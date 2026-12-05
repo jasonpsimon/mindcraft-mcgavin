@@ -1250,24 +1250,6 @@ Let the LLM do what it's good at — open-ended goal-setting, natural-language c
 
 ## Known issues (deferred — out of scope for current to-do)
 
-### #17. `skills.js` decomposition — deferred (2026-04-21)
-
-**Status:** known issue, not actively planned • **Origin:** audit finding L6.1
-
-`src/agent/library/skills.js` is ~5,500 lines and remains 4× the next-largest file. Every perimeter-audit (Rule 7) still walks the full file, and every new skill lands here by default. The pain is real but slow-burn.
-
-**Why deferred.** Considered a staged movement extraction 2026-04-21 (movements.js scaffold → goTo* family → escape*). Judged unsafe given: (a) movement is the hottest path in the bot, (b) the nested hold-point stack (wrapSkill → withBotLock → spawn-protection → escape zones) spans this file and would need to be split across a new file boundary while still evolving, (c) multi-BT surgery on tangled code without a visual call-graph tool puts the verification burden on Claude alone, which JP flagged as exceeding current tooling safety margin.
-
-**Revisit when any of these hit:**
-- A visual call-graph / flowchart tool is available for diff review.
-- skills.js grows past ~8,000 lines.
-- A specific audit gets concretely blocked by file scope (not just "the grep is long").
-- #12 Stage 2's `createMovements` extraction point demands follow-through.
-
-**Down-payment option if the pain acute-flares before a full revisit:** extract only pure-helper leaves (`_isDangerous`, `autoBreakStuckPlant`) in one tiny BT, no `_core.js`, no goTo* touched.
-
----
-
 ### #35. PartialReadError on SlotComponent decode (Catenary mod on SFMCS) — deferred (2026-04-21)
 
 **Status:** known issue, not actively planned • **Origin:** diagnostic pass 2026-04-21 (captured 325419-byte buffer via out-of-tree `scratch_slot_dump.cjs`, attributed to `catenary-1.3.jar` on SFMCS).
@@ -1307,6 +1289,18 @@ Let the LLM do what it's good at — open-ended goal-setting, natural-language c
 ---
 
 ## Recently completed
+
+### #17. `skills.js` decomposition — domain modules + Vitest suite (`5a547e3`, PR #2, 2026-12-05)
+
+**What shipped.** External contribution from @Jayxaller (PR #2), merged after fixes. `src/agent/library/skills.js` is now a re-export file over 9 modules in `src/agent/library/skills/`: `_shared`, `crafting`, `combat`, `social`, `blocks`, `movement`, `inventory`, `exploration`, `zones`. All external callers still import from `skills.js`.
+
+**Pure move.** Review against the pre-split file found behavior changes in the original PR (armor tiers, full-inventory crafting hint, `red_concrete` in `PLAYER_CHARACTERISTIC_BLOCKS`, exported private helpers, missing `useToolOnBlock` doc, and missing `placeBlock`/`breakBlockAt` imports that broke `tillAndSow`). All were reverted to develop behavior before merge. All 184 top-level declarations match develop; the 57 public exports and `getSkillDocs()` output are identical. Only intended differences: null guards in `craftRecipe` and `mcdata.js`, and `replaceBrokenArmor` calling the wrapped `craftRecipe` (adds one nested `[Skill]` telemetry line).
+
+**Tests.** `npm test` (Vitest, 122 tests): exact public-export contract and an ESLint `no-undef` check over the skill files, plus per-module smoke tests.
+
+**Status:** 🚢 shipped, awaiting live verification (next cold boot: normal `[Skill]` telemetry; farming, armor replacement and crafting behave as before).
+
+---
 
 ### #6. Strategic torch placement underground — strict left-wall convention (`ccf3f53`, 2026-04-20)
 
