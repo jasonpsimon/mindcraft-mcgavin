@@ -4,7 +4,7 @@ import Vec3 from 'vec3';
 import { wrapSkill } from '../../../observability/skill_lifecycle.js';
 import { log, createMovements } from './_shared.js';
 // cross-domain
-import { useToolOnBlock } from './blocks.js';
+import { useToolOnBlock, placeBlock, breakBlockAt } from './blocks.js';
 import { equip } from './inventory.js';
 import { goToGoal } from './movement.js';
 
