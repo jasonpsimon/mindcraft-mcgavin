@@ -3,7 +3,7 @@ import { toSinglePrompt } from '../utils/text.js';
 import { getKey } from '../utils/keys.js';
 import { withLLMMetrics } from '../utils/retry.js';
 
-// llama, mistral
+// llama, mistral, gemini
 export class ReplicateAPI {
 	static prefix = 'replicate';
 	constructor(model_name, url, params) {
@@ -23,26 +23,36 @@ export class ReplicateAPI {
 	async sendRequest(turns, systemMessage) {
 		const stop_seq = '***';
 		const prompt = toSinglePrompt(turns, null, stop_seq);
-		let model_name = this.model_name || 'meta/meta-llama-3-70b-instruct';
+		const model_name = this.model_name || 'meta/meta-llama-3-70b-instruct';
 
-		const input = { 
-			prompt, 
-			system_prompt: systemMessage,
-			...(this.params || {})
-		};
+		// Detect Gemini models on Replicate: they ignore `system_prompt` and do
+		// not stream reliably, so fold systemMessage into prompt and use run().
+		const isGemini = model_name.includes('gemini');
+		const input = isGemini
+			? {
+				prompt: systemMessage + '\n\n' + prompt,
+				...(this.params || {}),
+			}
+			: {
+				prompt,
+				system_prompt: systemMessage,
+				...(this.params || {}),
+			};
+
 		let res = null;
 		try {
 			console.log('Awaiting Replicate API response...');
-			// Replicate streams token-by-token via an async iterator and does
-			// not surface a usage block on the final chunk — the wrapper's
-			// default extractUsage will see no `usage` field and emit all
-			// null-token fields, which is accepted for streaming adapters
-			// (same convention as HuggingFace). The wrap still captures
-			// elapsed_ms + status + retries so the [LLM] line shape stays
-			// uniform.
+			// Preserves BT-3b withLLMMetrics telemetry wrap across both Gemini run()
+			// and streaming paths.
 			const result = await withLLMMetrics(
 				{ label: 'Replicate', model: model_name },
 				async () => {
+					if (isGemini) {
+						const output = await this.replicate.run(model_name, { input });
+						if (Array.isArray(output)) return output.join('');
+						if (typeof output === 'string') return output;
+						return String(output ?? '');
+					}
 					let acc = '';
 					for await (const event of this.replicate.stream(model_name, { input })) {
 						acc += event;
@@ -56,6 +66,9 @@ export class ReplicateAPI {
 				},
 			);
 			res = result;
+			if (res && res.includes(stop_seq)) {
+				res = res.slice(0, res.indexOf(stop_seq));
+			}
 		} catch (err) {
 			console.log(err);
 			res = 'My brain disconnected, try again.';
@@ -65,11 +78,42 @@ export class ReplicateAPI {
 	}
 
 	async embed(text) {
-		const embedModel = this.model_name || "mark3labs/embeddings-gte-base:d619cff29338b9a37c3d06605042e1ff0594a8c3eff0175fd6967f5643fc4d47";
-		const output = await withLLMMetrics(
-			{ label: 'Replicate-Embed', model: embedModel },
-			() => this.replicate.run(embedModel, { input: {text} }),
+		const DEFAULT_EMBEDDING_MODEL = "mark3labs/embeddings-gte-base:d619cff29338b9a37c3d06605042e1ff0594a8c3eff0175fd6967f5643fc4d47";
+
+		if (!text || typeof text !== 'string') {
+			throw new Error('Text is required for embedding');
+		}
+
+		// Always use a dedicated embedding model rather than a chat model
+		const isEmbeddingModel = this.model_name && (
+			this.model_name.includes('embed') ||
+			this.model_name.includes('gte') ||
+			this.model_name.includes('e5-')
 		);
-		return output.vectors;
+		const embedModel = isEmbeddingModel ? this.model_name : DEFAULT_EMBEDDING_MODEL;
+
+		const extractEmbedding = (output) => {
+			if (!output) return null;
+			if (output.vectors) return output.vectors;
+			if (Array.isArray(output)) return output;
+			if (output.embedding) return output.embedding;
+			if (output.embeddings) {
+				return Array.isArray(output.embeddings[0]) ? output.embeddings[0] : output.embeddings;
+			}
+			return null;
+		};
+
+		try {
+			const output = await withLLMMetrics(
+				{ label: 'Replicate-Embed', model: embedModel },
+				() => this.replicate.run(embedModel, { input: { text } }),
+			);
+			const embedding = extractEmbedding(output);
+			if (embedding) return embedding;
+			throw new Error('Unknown embedding output format');
+		} catch (err) {
+			console.error('Replicate embed error:', err.message || err);
+			throw err;
+		}
 	}
 }
