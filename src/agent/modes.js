@@ -10,6 +10,14 @@ import { recordCleanup } from '../observability/placement_tracker.js';
 // BT-7f: door/fence-gate close-on-exit.
 import { recordDoorClose, doorHelpers } from '../observability/door_tracker.js';
 import { Vec3 } from 'vec3';
+import { _isInAnyProtectedZone } from './library/skills/_shared.js';
+import {
+    runHygieneWatchdog,
+    canAutoSleepNow,
+    findSafeBedFootprint,
+    findBedItemInInventory,
+    evaluateAutoCraftNeeds,
+} from './survival/maintenance.js';
 
 async function say(agent, message) {
     agent.bot.modes.behavior_log += message + '\n';
@@ -1188,6 +1196,135 @@ const modes_list = [
                     type: target.type, purpose: target.purpose,
                     age_s, ok: !!ok,
                 });
+            });
+        }
+    },
+    {
+        // Phase 4 (#40): Hygiene Watchdog (AltoClef PlayerInteractionFixChain).
+        // Idle-only (interrupts: []): releases stuck sneak, closes abandoned
+        // windows, clears stuck cursor items, and equips better armor.
+        name: 'hygiene_watchdog',
+        description: 'Periodically release stuck sneak/windows/cursor items and auto-equip better armor when idle.',
+        interrupts: [],
+        on: true,
+        active: false,
+        last_check: 0,
+        interval_ms: 10000,
+        update: async function (agent) {
+            const now = Date.now();
+            if (now - this.last_check < this.interval_ms) return;
+            this.last_check = now;
+            const actions = await runHygieneWatchdog(agent.bot);
+            if (actions.length > 0) {
+                console.log(`[HygieneWatchdog] Performed: ${actions.join(', ')}`);
+            }
+        }
+    },
+    {
+        // Phase 4 (#40): Safe Auto-Sleep & Bed Reclaim (AltoClef PlaceBedAndSetSpawnTask).
+        // Idle-only at dusk/night outside protected zones when safe from hostiles.
+        name: 'auto_sleep',
+        description: 'Safely place a bed outside protected zones at night, sleep to skip night/set spawn, and reclaim bed at dawn.',
+        interrupts: [],
+        on: true,
+        active: false,
+        last_check: 0,
+        interval_ms: 15000,
+        placed_bed_pos: null,
+        update: async function (agent) {
+            const bot = agent.bot;
+            const now = Date.now();
+            if (now - this.last_check < this.interval_ms) return;
+            this.last_check = now;
+
+            // Reclaim previously self-placed bed once it is daytime
+            const tod = typeof bot.time?.timeOfDay === 'number' ? bot.time.timeOfDay : 0;
+            const isDay = tod < 12541 || tod > 23458;
+            if (this.placed_bed_pos && isDay && !bot.isSleeping) {
+                const reclaimPos = this.placed_bed_pos;
+                this.placed_bed_pos = null;
+                execute(this, agent, async () => {
+                    const blk = bot.blockAt(reclaimPos);
+                    if (blk && blk.name?.endsWith('_bed')) {
+                        await skills.breakBlockAt(bot, reclaimPos.x, reclaimPos.y, reclaimPos.z);
+                        await skills.pickupNearbyItems(bot);
+                        console.log(`[AutoSleep] Reclaimed bed at (${reclaimPos.x},${reclaimPos.y},${reclaimPos.z})`);
+                    }
+                });
+                return;
+            }
+
+            if (bot.isSleeping) return;
+            const check = canAutoSleepNow(bot, {
+                isInProtectedZone: _isInAnyProtectedZone,
+                hasNearbyHostile: (b, r) => Boolean(world.getNearestEntityWhere(b, e => mc.isHostile(e), r)),
+            });
+            if (!check.ok) return;
+
+            const bedItem = findBedItemInInventory(bot);
+            if (!bedItem) return;
+            const footprint = findSafeBedFootprint(bot, _isInAnyProtectedZone);
+            if (!footprint) return;
+
+            execute(this, agent, async () => {
+                const placed = await skills.placeBlock(
+                    bot,
+                    bedItem.name,
+                    footprint.headPos.x,
+                    footprint.headPos.y,
+                    footprint.headPos.z
+                );
+                if (!placed) return;
+                this.placed_bed_pos = footprint.headPos.clone();
+                const bedBlock = bot.blockAt(footprint.headPos);
+                if (!bedBlock || !bedBlock.name?.endsWith('_bed')) return;
+
+                let sleepStatus = 'started';
+                const onMsg = (msg) => {
+                    const text = String(msg || '').toLowerCase();
+                    if (text.includes('respawn point set')) sleepStatus = 'respawn_set';
+                    else if (text.includes('monsters nearby') || text.includes('may not rest')) sleepStatus = 'blocked_monsters';
+                };
+                if (typeof bot.on === 'function') bot.on('messagestr', onMsg);
+                try {
+                    await bot.sleep(bedBlock);
+                    console.log(`[AutoSleep] Sleeping in ${bedItem.name} status=${sleepStatus}`);
+                } catch (err) {
+                    console.warn(`[AutoSleep] Sleep attempt failed (${sleepStatus}): ${err.message}`);
+                } finally {
+                    if (typeof bot.off === 'function') bot.off('messagestr', onMsg);
+                }
+            });
+        }
+    },
+    {
+        // Phase 4 (#40): Zero-LLM basic maintenance crafting/smelting (#33 expansion).
+        // Crafts sticks/torches and smelts raw ores or cooks meat near a furnace when idle.
+        name: 'auto_maintenance',
+        description: 'Zero-LLM idle maintenance: craft sticks/torches and smelt raw ore or cook meat near a furnace.',
+        interrupts: [],
+        on: true,
+        active: false,
+        last_check: 0,
+        interval_ms: 20000,
+        update: async function (agent) {
+            const bot = agent.bot;
+            const now = Date.now();
+            if (now - this.last_check < this.interval_ms) return;
+            this.last_check = now;
+
+            const hasNearbyFurnace = Boolean(world.getNearestBlock(bot, 'furnace', 12));
+            const task = evaluateAutoCraftNeeds(bot, { hasNearbyFurnace });
+            if (!task) return;
+
+            execute(this, agent, async () => {
+                if (task.action === 'craft') {
+                    console.log(`[AutoMaintenance] Zero-LLM craft ${task.item} x${task.count}`);
+                    await skills.craftRecipe(bot, task.item, task.count);
+                } else if (task.action === 'smelt') {
+                    console.log(`[AutoMaintenance] Zero-LLM smelt ${task.item} x${task.count}`);
+                    await skills.smeltItem(bot, task.item, task.count);
+                }
             });
         }
     },

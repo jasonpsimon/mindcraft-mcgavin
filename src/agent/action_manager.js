@@ -1,4 +1,5 @@
 import assert from 'assert';
+import { emergencyStop as runEmergencyStop } from './survival/priority_arbiter.js';
 
 export class ActionManager {
     constructor(agent) {
@@ -41,6 +42,15 @@ export class ActionManager {
     cancelResume() {
         this.resume_func = null;
         this.resume_name = null;
+    }
+
+    /**
+     * Phase 4 (#40): Out-of-band emergency stop — halts pathfinder, digging,
+     * control states, deterministic planner, and queued resume immediately
+     * without waiting behind the command/mutex queue.
+     */
+    emergencyStop(reason = 'emergency') {
+        runEmergencyStop(this.agent?.bot, this.agent, reason);
     }
 
     async _executeResume(actionLabel = null, actionFn = null, timeout = 10) {
