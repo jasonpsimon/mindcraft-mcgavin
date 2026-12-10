@@ -133,9 +133,10 @@ export class EpisodicMemory {
      *
      * @param {string} query - Current context (goal + recent message)
      * @param {number} k - Number of episodes to retrieve (default: this.topK)
+     * @param {Array<number>|null} precomputedVector - Optional precomputed query vector
      * @returns {Array} Top-K episodes sorted by relevance
      */
-    async retrieve(query, k = null) {
+    async retrieve(query, k = null, precomputedVector = null) {
         k = k || this.topK;
         if (this.episodeCache.length === 0) {
             // BT-4: empty cache is a distinct retrieval outcome. Log it
@@ -150,9 +151,9 @@ export class EpisodicMemory {
         // catch — keeps the log call defensively outside any path that
         // might be misclassified as "Vectra query failed."
         let vectraMapped = null;
-        if (this.embeddingModel && this._indexReady && this.index) {
+        if ((precomputedVector || this.embeddingModel) && this._indexReady && this.index) {
             try {
-                const queryVector = await this.embeddingModel.embed(query);
+                const queryVector = precomputedVector || await this.embeddingModel.embed(query);
                 const results = await this.index.queryItems(queryVector, k);
 
                 if (results && results.length > 0) {
@@ -195,10 +196,11 @@ export class EpisodicMemory {
      *
      * @param {string} query - Current context for retrieval
      * @param {number} k - Number of episodes
+     * @param {Array<number>|null} precomputedVector - Optional precomputed query vector
      * @returns {string} Formatted memory string for prompt injection
      */
-    async getFormattedMemories(query, k = null) {
-        const episodes = await this.retrieve(query, k);
+    async getFormattedMemories(query, k = null, precomputedVector = null) {
+        const episodes = await this.retrieve(query, k, precomputedVector);
         if (episodes.length === 0) return '';
 
         const parts = episodes.map(ep => {

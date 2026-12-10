@@ -13,6 +13,7 @@ import { DeltaStateTracker } from '../memory/delta_state.js';
 import { getFullState } from '../agent/library/full_state.js';
 import { ContextBuilder } from '../memory/context_builder.js';
 import { GenerationLock, Priority } from '../agent/generation_lock.js';
+import { getPoiContext } from '../agent/poi_memory.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -356,9 +357,13 @@ export class Prompter {
     }
 
     /**
-     * Build a system prompt using the ContextBuilder instead of template replacement.
+     * Build a KV-cache-friendly system prompt + message list using ContextBuilder.
      * Opt-in via settings.use_context_builder = true.
-     * Assembles a token-budgeted prompt from all available context.
+     * Computes a single shared embedding for `contextQuery` and runs command-doc
+     * filtering, episodic recall, long-term recall, and (when chatting) example
+     * selection concurrently via Promise.all.
+     *
+     * @returns {Promise<{ systemPrompt: string, messages: Array }>}
      */
     async _buildContextPrompt(messages) {
         try {
@@ -376,45 +381,76 @@ export class Prompter {
                 console.warn('[ContextBuilder] Delta state failed:', e.message);
             }
 
-            // Command docs — fewer when self-prompting (goal-focused), more when chatting
             const contextQuery = this._getContextQuery(messages);
+            const hasMessages = Array.isArray(messages) && messages.length > 0;
             const cmdCount = isSelfPrompting
                 ? Math.min(settings.relevant_commands_count || 8, 5)  // tighter during goals
                 : settings.relevant_commands_count || 8;
-            let commandDocs = '';
-            try {
-                if (settings.use_filtered_commands !== false && this.embedding_model && messages?.length > 0) {
-                    commandDocs = await getFilteredCommandDocs(agent, contextQuery, this.embedding_model, cmdCount);
-                } else {
-                    commandDocs = getCommandDocs(agent);
+
+            // Compute ONE shared query embedding up front when any semantic consumer
+            // needs it, instead of issuing 3 sequential embed() round-trips to LM Studio.
+            const needsFilteredCmds = settings.use_filtered_commands !== false && hasMessages;
+            const needsEpisodic = !!(agent.history.episodic && hasMessages);
+            const needsLongTerm = !!(agent.long_term_memory && contextQuery);
+            let sharedQueryVector = null;
+            if (this.embedding_model && contextQuery && (needsFilteredCmds || needsEpisodic || needsLongTerm)) {
+                try {
+                    sharedQueryVector = await this.embedding_model.embed(contextQuery);
+                } catch (e) {
+                    console.warn('[ContextBuilder] Shared query embed failed, consumers will fall back:', e.message);
                 }
-            } catch (e) {
-                commandDocs = getCommandDocs(agent);
             }
 
-            // Episodic memory
-            let episodicMemory = '';
-            try {
-                if (agent.history.episodic && messages?.length > 0) {
-                    episodicMemory = await agent.history.episodic.getFormattedMemories(contextQuery) || '';
-                }
-            } catch (e) { /* silent */ }
-
-            // Long-term memory (persistent knowledge across sessions)
-            let longTermMemory = '';
-            try {
-                if (agent.long_term_memory && contextQuery) {
-                    longTermMemory = await agent.long_term_memory.getFormattedKnowledge(contextQuery) || '';
-                }
-            } catch (e) { /* silent */ }
-
-            // Examples — ContextBuilder will skip these during self-prompting
-            let examples = '';
-            try {
-                if (this.convo_examples) {
-                    examples = await this.convo_examples.createExampleMessage(messages);
-                }
-            } catch (e) { /* silent */ }
+            // Run semantic retrievals concurrently; skip convo_examples completely
+            // when self-prompting (ContextBuilder discards them in SP mode).
+            const [commandDocs, episodicMemory, longTermMemory, examples] = await Promise.all([
+                (async () => {
+                    try {
+                        if (needsFilteredCmds && (sharedQueryVector || this.embedding_model)) {
+                            return await getFilteredCommandDocs(
+                                agent, contextQuery, this.embedding_model, cmdCount, sharedQueryVector
+                            );
+                        }
+                        return getCommandDocs(agent);
+                    } catch (e) {
+                        return getCommandDocs(agent);
+                    }
+                })(),
+                (async () => {
+                    try {
+                        if (needsEpisodic) {
+                            return await agent.history.episodic.getFormattedMemories(
+                                contextQuery, null, sharedQueryVector
+                            ) || '';
+                        }
+                    } catch (e) {
+                        console.warn('[ContextBuilder] Episodic recall failed:', e.message);
+                    }
+                    return '';
+                })(),
+                (async () => {
+                    try {
+                        if (needsLongTerm) {
+                            return await agent.long_term_memory.getFormattedKnowledge(
+                                contextQuery, null, sharedQueryVector
+                            ) || '';
+                        }
+                    } catch (e) {
+                        console.warn('[ContextBuilder] Long-term recall failed:', e.message);
+                    }
+                    return '';
+                })(),
+                (async () => {
+                    try {
+                        if (!isSelfPrompting && this.convo_examples) {
+                            return await this.convo_examples.createExampleMessage(messages) || '';
+                        }
+                    } catch (e) {
+                        console.warn('[ContextBuilder] Example selection failed:', e.message);
+                    }
+                    return '';
+                })()
+            ]);
 
             // Nearby blocks — run the full !nearbyBlocks command like upstream does
             // This gives the LLM block awareness every turn without wasting a command
@@ -430,14 +466,13 @@ export class Prompter {
             // BT-31: POI context — top-N nearest auto-captured POIs in current dimension.
             let poiContext = '';
             try {
-                const poiMod = await import('../agent/poi_memory.js');
-                poiContext = poiMod.getPoiContext(agent) || '';
+                poiContext = getPoiContext(agent) || '';
             } catch (e) {
                 console.warn('[ContextBuilder] poiContext failed:', e.message);
             }
 
             const goalQueue = agent.self_prompter.goalQueue || [];
-            const { systemPrompt, stats } = this.contextBuilder.build({
+            const { systemPrompt, messages: builtMessages, stats } = this.contextBuilder.build({
                 botName: agent.name,
                 goal,
                 goalQueue,
@@ -455,13 +490,13 @@ export class Prompter {
             });
 
             console.log(`[ContextBuilder] ${stats.usedTokens}/${Math.ceil(this.contextBuilder.availableChars / this.contextBuilder.charsPerToken)} tokens | conv:${stats.sections.conversation || 0} cmd:${stats.sections.commands || 0} mem:${stats.sections.memory || 0} ex:${stats.sections.examples || 0} nb:${stats.sections.nearbyBlocks || 0} poi:${stats.sections.poiContext || 0} | SP:${isSelfPrompting}`);
-            return systemPrompt;
+            return { systemPrompt, messages: builtMessages };
         } catch (err) {
             console.warn('[ContextBuilder] Failed, falling back to replaceStrings:', err.message);
             const fallbackPrompt = await this.replaceStrings(
                 this.profile.conversing, messages, this.convo_examples
             );
-            return fallbackPrompt;
+            return { systemPrompt: fallbackPrompt, messages };
         }
     }
 
@@ -511,21 +546,29 @@ export class Prompter {
                 for (let i = 0; i < 3; i++) { // try 3 times to avoid hallucinations
                     await this.checkCooldown();
 
-                    // Use ContextBuilder when enabled — token-budgeted prompt assembly
-                    // _buildContextPrompt handles its own fallback to replaceStrings on failure
-                    const prompt = settings.use_context_builder
-                        ? await this._buildContextPrompt(messages)
-                        : await this.replaceStrings(this.profile.conversing, messages, this.convo_examples);
+                    // Use ContextBuilder when enabled — token-budgeted, KV-cache-friendly prompt assembly.
+                    // _buildContextPrompt returns { systemPrompt, messages } so turns are sent ONCE
+                    // (not duplicated inside systemPrompt) and handles its own fallback to replaceStrings.
+                    let prompt;
+                    let requestMessages;
+                    if (settings.use_context_builder) {
+                        const built = await this._buildContextPrompt(messages);
+                        prompt = built.systemPrompt;
+                        requestMessages = built.messages;
+                    } else {
+                        prompt = await this.replaceStrings(this.profile.conversing, messages, this.convo_examples);
+                        requestMessages = messages;
+                    }
                     let generation;
 
                     try {
-                        generation = await this.chat_model.sendRequest(messages, prompt);
+                        generation = await this.chat_model.sendRequest(requestMessages, prompt);
                         if (typeof generation !== 'string') {
                             console.error('Error: Generated response is not a string', generation);
                             throw new Error('Generated response is not a string');
                         }
                         console.log("Generated response:", generation);
-                        await this._saveLog(prompt, messages, generation, 'conversation');
+                        await this._saveLog(prompt, requestMessages, generation, 'conversation');
 
                     } catch (error) {
                         console.error('Error during message generation or file writing:', error);

@@ -333,16 +333,17 @@ export async function initCommandDocEmbeddings(embeddingModel) {
  * @param {string} context - Current message/goal context for relevance matching
  * @param {object} embeddingModel - The embedding model
  * @param {number} selectCount - Number of relevant commands to include (beyond always-include)
+ * @param {Array<number>|null} precomputedEmbedding - Optional precomputed query vector to avoid duplicate embed() calls
  * @returns {string} Filtered command docs string
  */
-export async function getFilteredCommandDocs(agent, context, embeddingModel, selectCount = 8) {
+export async function getFilteredCommandDocs(agent, context, embeddingModel, selectCount = 8, precomputedEmbedding = null) {
     // If embeddings aren't ready, fall back to full docs
-    if (!_commandEmbeddings || !embeddingModel) {
+    if (!_commandEmbeddings || (!precomputedEmbedding && !embeddingModel)) {
         return getCommandDocs(agent);
     }
 
     try {
-        const contextEmbedding = await embeddingModel.embed(context);
+        const contextEmbedding = precomputedEmbedding || await embeddingModel.embed(context);
 
         // Score all commands by similarity to current context
         const scored = [];
