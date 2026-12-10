@@ -62,10 +62,20 @@ if (!fs.existsSync(builderBin)) {
     process.exit(1);
 }
 
+const childEnv = { ...process.env };
+// GitHub Actions passes unset secrets as empty strings; electron-builder treats
+// an empty CSC_LINK as a file path (resolving to cwd and failing on macOS).
+if (!childEnv.CSC_LINK || !childEnv.CSC_LINK.trim()) {
+    delete childEnv.CSC_LINK;
+    delete childEnv.CSC_KEY_PASSWORD;
+    childEnv.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+}
+
 const args = [
     '--config',
     BUILDER_CONFIG,
     `-c.electronVersion=${electronVersion}`,
+    ...(!childEnv.CSC_LINK ? ['-c.mac.identity=null'] : []),
     '--publish',
     'never',
     ...passArgs,
@@ -76,6 +86,7 @@ const res = spawnSync(builderBin, args, {
     cwd: REPO_ROOT,
     stdio: 'inherit',
     shell: process.platform === 'win32',
+    env: childEnv,
 });
 
 process.exit(res.status ?? 1);

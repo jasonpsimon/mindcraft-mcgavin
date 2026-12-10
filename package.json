@@ -2,6 +2,7 @@
     "name": "mindcraft",
     "version": "0.2.0",
     "description": "Autonomous, engine-agnostic Minecraft AI companion with deterministic survival and cross-platform desktop UI",
+    "author": "mindcraft-mcgavin contributors",
     "type": "module",
     "dependencies": {
         "@anthropic-ai/sdk": "^0.17.1",
