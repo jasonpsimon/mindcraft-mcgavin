@@ -64,6 +64,30 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #38. Phase 2 — Replan Governor, Freshness Gate, Dual-Axis Anti-Stuck & ConfidenceEngine Tuning
+
+**Status:** 🚢 shipped awaiting live verification — eliminates silent self-prompt spin loops, false goal completions on stale pre-death inventory slots, target thrashing across ravines/trees, false unstuck triggers during eating/flickering digs, and the mathematically unreachable `ConfidenceEngine` bypass threshold.
+
+**What shipped.**
+1. **Replan Governor (`src/agent/replan_governor.js`, `src/agent/self_prompter.js`, `src/agent/agent.js`, `src/agent/library/skills/blocks.js`):**
+   - Parameter-stripped action fingerprinting (`goal:cmd1,cmd2`) + 2-step oscillation pair detection (`stallThreshold = 5`).
+   - Cycle-settled progress gate: only calls `recordProgress()` when total inventory changes (with a non-query command), `bot._blocksPlacedThisCycle` increments, or a predicate advances — never on query-only commands (`!inventory`, `!nearbyBlocks`, etc.).
+   - Graduated backoff `[5s, 10s, 20s, 30s]` with `_stallAttempt` reset **only** on real progress or goal change (fixing MemorySmith's reset bug), plus corrective `[ReplanGovernor]` replan hints and per-tool concurrency caps.
+2. **Inventory Freshness Gate & `playerCollect` Self-Guard (`src/agent/inventory_freshness.js`, `src/agent/agent.js`, `src/agent/mode_profile.js`, `src/agent/library/skills/inventory.js`):**
+   - Marks `bot._isInventoryStale = true` on `death`, `respawn`, and goal advances; clears on server `window_items` / `updateSlot` sync (with a 2.5s safety fallback timeout). `ModeProfile._evaluatePredicate` short-circuits `false` while stale so pre-death slots never falsely advance `survivorQueue`.
+   - Fixed `giveToPlayer`'s `playerCollect` listener to ignore `collector.username === bot.username` (and unrelated entities) using `bot.on` + `try / finally { bot.off }` instead of `bot.once`.
+3. **Dual-Axis Stuck Detection + Adaptive Blacklist + 2× Target Hysteresis (`src/agent/planner/adaptive_blacklist.js`, `src/agent/library/skills/blocks.js`, `src/agent/modes.js`):**
+   - `AdaptiveBlockBlacklist` stores `{ failures, bestDistSq, bestPickaxeTier, blockedAt }` per coordinate and auto-unblacklists when the bot moves significantly closer (`distSq < bestDistSq * 0.5`), upgrades its pickaxe, or the scaled TTL expires.
+   - `selectWithHysteresis` applies AltoClef's 2× distance hysteresis (`distSq < prevDistSq / 4`) inside `collectBlock` to eliminate cross-ravine target oscillation.
+   - `modes.js` `unstuck` upgraded to dual-axis detection: pauses timer while `bot.autoEat.isEating` or `bot._potionDrinking`, and only resets `stuck_time` on digging progress when the tracked target block actually becomes air (not when `targetDigBlock` flickers).
+4. **ConfidenceEngine + ProceduralMemory Resolution (`src/memory/confidence_engine.js`, `src/memory/procedural_memory.js`, `settings.js`):**
+   - Lowered `highThreshold` from mathematically unreachable `0.98` (which required ~189 consecutive zero-failure identical hits under `z = 1.96`) to `0.78` with `z = 1.28` (80% CI) so ~6–7 clean successes reliably trigger HIGH bypass.
+   - Stripped dynamic `(N more goals queued after this one.)` from `_normalizeMessage` and omitted volatile `biome`/`timeLabel` from the hash when a `goal` is active.
+
+**Verification:** `node --check` clean on all 12 modified/created source files; Vitest **23/23 test files, 169/169 tests passing**.
+
+---
+
 ### #37. Phase 1 — Engine-Agnostic LLM Adapter + Deterministic `obtainItem` Resource Executor
 
 **Status:** 🚢 shipped awaiting live verification — eliminates LM Studio vendor lock-in via a first-class OpenAI-compatible engine adapter (`llama.cpp`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, Jan, KoboldCpp, TabbyAPI, LocalAI) and executes structured `ModeProfile` `SEED_LADDER` items (`wood → stone → iron → diamond`) deterministically with **zero LLM calls**, escalating to `self_prompter` only after 2 failures on the same head or for free-form manual `!goal` entries.

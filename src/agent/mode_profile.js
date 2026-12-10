@@ -72,6 +72,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 import { obtainItem } from './planner/obtain_item.js';
 import { countOwnedItems } from './planner/item_catalogue.js';
+import { isInventoryStale } from './inventory_freshness.js';
 import { withBotLock } from './bot_mutex.js';
 import settings from './settings.js';
 
@@ -719,6 +720,8 @@ export class ModeProfile {
     _evaluatePredicate(predicate) {
         if (!predicate || typeof predicate !== 'object') return false;
         if (typeof predicate.has !== 'string' || predicate.has.length === 0) return false;
+        // Phase 2 (#38): Never falsely complete a goal on stale pre-death / pre-sync slots.
+        if (isInventoryStale(this.agent?.bot)) return false;
         const inv = this.agent?.bot?.inventory;
         if (!inv) return false;
         const target = predicate.has;

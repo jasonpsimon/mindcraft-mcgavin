@@ -49,15 +49,17 @@ export class ProceduralMemory {
         if (goal) parts.push(`goal:${goal.trim().toLowerCase()}`);
         if (triggerMessage) parts.push(`trigger:${this._normalizeMessage(triggerMessage)}`);
 
-        // Include relevant state dimensions (not full state — just what matters for action selection)
+        // Include relevant state dimensions (not full state — just what matters for action selection).
+        // Phase 2 (#38): Omit volatile biome/timeLabel when an explicit goal is active so
+        // identical goal steps don't fragment across every sun phase or sub-biome transition.
         if (stateSnapshot) {
             if (stateSnapshot.hasCraftingTable !== undefined)
                 parts.push(`craft:${stateSnapshot.hasCraftingTable}`);
             if (stateSnapshot.hasPickaxe !== undefined)
                 parts.push(`pick:${stateSnapshot.hasPickaxe}`);
-            if (stateSnapshot.biome)
+            if (!goal && stateSnapshot.biome)
                 parts.push(`biome:${stateSnapshot.biome}`);
-            if (stateSnapshot.timeLabel)
+            if (!goal && stateSnapshot.timeLabel)
                 parts.push(`time:${stateSnapshot.timeLabel}`);
             if (stateSnapshot.health !== undefined)
                 parts.push(`hp:${stateSnapshot.health <= 6 ? 'low' : stateSnapshot.health <= 14 ? 'mid' : 'high'}`);
@@ -145,9 +147,11 @@ export class ProceduralMemory {
         // Base confidence from success ratio
         const successRatio = entry.successes / total;
 
-        // Scale up with more data points (Wilson score lower bound approximation)
-        // With few data points, confidence is pulled toward 0.5
-        const z = 1.96; // 95% confidence interval
+        // Scale up with more data points (Wilson score lower bound, 80% CI).
+        // Phase 2 (#38): z = 1.28 makes HIGH bypass (0.78) realistically reachable
+        // after ~6 consecutive successes while still penalizing small-sample luck
+        // (1.96 + 0.98 previously required 189 zero-failure hits).
+        const z = 1.28;
         const n = total;
         const phat = successRatio;
         const wilsonLower = (phat + z*z/(2*n) - z * Math.sqrt((phat*(1-phat) + z*z/(4*n))/n)) / (1 + z*z/n);
@@ -190,6 +194,7 @@ export class ProceduralMemory {
     _normalizeMessage(message) {
         return message
             .replace(/^[^:]+:\s*/, '') // strip "username: " prefix
+            .replace(/\(\d+\s+more\s+goals?\s+queued\s+after\s+this\s+one\.?\)/gi, '') // strip dynamic queue depth
             .toLowerCase()
             .replace(/\s+/g, ' ')
             .trim();

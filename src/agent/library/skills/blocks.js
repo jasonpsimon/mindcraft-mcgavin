@@ -20,6 +20,7 @@ import {
 } from './_shared.js';
 import { goToGoal, goToPosition } from './movement.js';
 import { equip } from './inventory.js';
+import { getBlockBlacklist, selectWithHysteresis } from '../../planner/adaptive_blacklist.js';
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
@@ -225,6 +226,8 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
 
     // Blocks to ignore safety for, usually next to lava/water
     const unsafeBlocks = ['obsidian'];
+    const blacklist = getBlockBlacklist(bot);
+    let prevTargetPos = null;
 
     for (let i=0; i<num; i++) {
         let blocks = world.getNearestBlocksWhere(bot, block => {
@@ -237,6 +240,11 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
                         return false;
                     }
                 }
+            }
+            // Phase 2 (#38): Skip adaptively blacklisted coordinates (auto-clears
+            // if bot moved >2x closer, upgraded pickaxe, or TTL expired).
+            if (blacklist.isBlacklisted(bot, block.position)) {
+                return false;
             }
             if (isLiquid) {
                 // collect only source blocks
@@ -274,7 +282,10 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
             }
             break;
         }
-        const block = blocks[0];
+        // Phase 2 (#38): Apply AltoClef 2x distance hysteresis so we finish
+        // the current target vein/tree unless a new candidate is >2x closer.
+        const block = selectWithHysteresis(bot.entity?.position, blocks, prevTargetPos) || blocks[0];
+        prevTargetPos = block.position;
         await bot.tool.equipForBlock(block);
         if (isLiquid) {
             const bucket = bot.inventory.findInventoryItem('bucket');
@@ -307,6 +318,8 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
             }
             if (success) {
                 collected++;
+                blacklist.clear(block.position);
+                prevTargetPos = null;
                 // Track tree base: record the lowest Y position we chopped at
                 if (isLog && block) {
                     const saplingType = LOG_TO_SAPLING[block.name] || LOG_TO_SAPLING[blockType];
@@ -338,6 +351,8 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
                 break;
             }
             else {
+                blacklist.recordFailure(bot, block.position);
+                prevTargetPos = null;
                 log(bot, `Failed to collect ${blockType}: ${err}.`);
                 continue;
             }
@@ -707,6 +722,7 @@ async function _impl_placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontC
             await bot.equip(block_item, 'hand');
             await bot.lookAt(buildOffBlock.position.offset(0.5, 0.5, 0.5));
             await bot.placeBlock(buildOffBlock, faceVec);
+            bot._blocksPlacedThisCycle = (bot._blocksPlacedThisCycle || 0) + 1;
             log(bot, `Placed ${blockType} at ${target_dest}.`);
             await new Promise(resolve => setTimeout(resolve, 200));
             return true;
@@ -715,6 +731,7 @@ async function _impl_placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontC
         const countAfter = world.getInventoryCounts(bot)[item_name] || 0;
         const placedBlock = bot.blockAt(target_dest);
         if (countAfter < countBefore || placedBlock?.name === blockType) {
+            bot._blocksPlacedThisCycle = (bot._blocksPlacedThisCycle || 0) + 1;
             log(bot, `Placed ${blockType} at ${target_dest} (confirmed despite block-update timeout).`);
             return true;
         }

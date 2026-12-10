@@ -1,3 +1,6 @@
+import { ReplanGovernor, snapshotInventoryDigest } from './replan_governor.js';
+import { markInventoryStale } from './inventory_freshness.js';
+
 const STOPPED = 0
 const ACTIVE = 1
 const PAUSED = 2
@@ -13,6 +16,9 @@ export class SelfPrompter {
         this.baseCooldown = 2000;
         this.maxCooldown = 10000;  // slow down to 10s when stuck
         this._consecutiveNoProgress = 0;
+        // Phase 2 (#38): Anti-stall ReplanGovernor with cycle-settled progress gate
+        // and graduated backoff [5s, 10s, 20s, 30s].
+        this.replanGovernor = new ReplanGovernor();
 
         // --- Goal Queue: sequential goals that auto-advance ---
         this.goalQueue = [];
@@ -53,6 +59,7 @@ export class SelfPrompter {
         this.prompt = prompt;
         this._goalStartTime = Date.now();
         this._goalPrompt = prompt;
+        this.replanGovernor.onGoalChange(prompt);
         console.log(`[Goal] event=start prompt=${JSON.stringify(prompt)} queue_depth=${this.goalQueue.length}`);
         this.startLoop();
     }
@@ -118,6 +125,8 @@ export class SelfPrompter {
             this.prompt = nextGoal;
             this._goalPrompt = nextGoal;
             this._goalStartTime = Date.now();
+            this.replanGovernor.onGoalChange(nextGoal);
+            markInventoryStale(this.agent?.bot, 'goal_advance', 1000);
             return nextGoal;
         }
         return null;
@@ -245,7 +254,25 @@ export class SelfPrompter {
             }
             msg += ` Your next response MUST contain a command with this syntax: !commandName. Respond:`;
             
+            // Phase 2 (#38): Snapshot inventory + placed-block counter before the cycle
+            // so ReplanGovernor only resets stall backoff on verified settled progress.
+            const bot = this.agent?.bot;
+            const invBefore = snapshotInventoryDigest(bot);
+            const blocksPlacedBefore = bot?._blocksPlacedThisCycle || 0;
+            this.agent._lastExecutedCommands = [];
+
             let used_command = await this.agent.handleMessage('system', msg, -1);
+
+            const invAfter = snapshotInventoryDigest(bot);
+            const blocksPlacedAfter = bot?._blocksPlacedThisCycle || 0;
+            const gov = this.replanGovernor.evaluateCycle({
+                goal: this.prompt,
+                executedCommands: this.agent._lastExecutedCommands || [],
+                invBefore,
+                invAfter,
+                blocksPlacedBefore,
+                blocksPlacedAfter,
+            });
 
             // Drain any player messages that queued up while the LLM was generating
             if (this.agent._playerMsgQueue && this.agent._playerMsgQueue.length > 0 && !this.agent._processingPlayerMsg) {
@@ -280,10 +307,22 @@ export class SelfPrompter {
                     break;
                 }
             }
+            else if (gov.stalled) {
+                no_command_count = 0;
+                this._consecutiveNoProgress++;
+                this.cooldown = gov.backoffMs;
+                console.warn(`[ReplanGovernor] stall attempt=${gov.stallAttempt} backoff=${gov.backoffMs}ms fp=${gov.fingerprint}`);
+                if (gov.hint && this.agent?.history?.add) {
+                    this.agent.history.add('system', gov.hint);
+                }
+                await new Promise(r => setTimeout(r, gov.backoffMs));
+            }
             else {
                 no_command_count = 0;
-                this._consecutiveNoProgress = 0;
-                this.cooldown = this.baseCooldown; // reset to fast when making progress
+                if (gov.progressed) {
+                    this._consecutiveNoProgress = 0;
+                    this.cooldown = this.baseCooldown;
+                }
                 await new Promise(r => setTimeout(r, this.cooldown));
             }
         }

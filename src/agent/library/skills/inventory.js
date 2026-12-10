@@ -784,22 +784,30 @@ async function _impl_giveToPlayer(bot, itemType, username, num=1) {
     await bot.lookAt(player.position);
     if (await discard(bot, itemType, num)) {
         let given = false;
-        bot.once('playerCollect', (collector, collected) => {
-            console.log(collected.name);
+        // Phase 2 (#38): Guard playerCollect against self-collection or unrelated entities
+        // and clean up listener in finally (bot.once previously aborted on first non-target pickup).
+        const onCollect = (collector, collected) => {
+            if (!collector || collector.username === bot.username) return;
             if (collector.username === username) {
+                if (collected?.name) console.log(collected.name);
                 log(bot, `${username} received ${itemType}.`);
                 given = true;
             }
-        });
-        let start = Date.now();
-        while (!given && !bot.interrupt_code) {
-            await new Promise(resolve => setTimeout(resolve, 500));
-            if (given) {
-                return true;
+        };
+        bot.on('playerCollect', onCollect);
+        try {
+            const start = Date.now();
+            while (!given && !bot.interrupt_code) {
+                await new Promise(resolve => setTimeout(resolve, 500));
+                if (given) {
+                    return true;
+                }
+                if (Date.now() - start > 3000) {
+                    break;
+                }
             }
-            if (Date.now() - start > 3000) {
-                break;
-            }
+        } finally {
+            bot.off('playerCollect', onCollect);
         }
     }
     log(bot, `Failed to give ${itemType} to ${username}, it was never received.`);

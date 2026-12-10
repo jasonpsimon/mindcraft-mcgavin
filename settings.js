@@ -66,7 +66,7 @@ const settings = {
 
     // Confidence Engine: bypasses LLM for high-confidence repeated actions
     "confidence_engine": {
-        "highThreshold": 0.98, // ≥ this (98%) → execute cached action directly, no LLM call
+        "highThreshold": 0.78, // ≥ this (78% Wilson lower bound) → execute cached action directly, no LLM call
         "mediumThreshold": 0.5, // ≥ this → call LLM but provide cached action as hint
         "maxEntries": 1000, // max procedural memory entries before eviction
         "decayRate": 0.01, // confidence decay per hour unused

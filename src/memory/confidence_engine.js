@@ -23,8 +23,10 @@ export class ConfidenceEngine {
         this.agentName = agentName;
         this.procedural = new ProceduralMemory(agentName, options);
 
-        // Thresholds (configurable via settings)
-        this.highThreshold = options.highThreshold || 0.98;
+        // Thresholds (configurable via settings).
+        // Phase 2 (#38): Lowered from mathematically unreachable 0.98 (which required
+        // ~189 zero-failure identical hits under Wilson lower bound) to 0.78.
+        this.highThreshold = options.highThreshold || 0.78;
         this.mediumThreshold = options.mediumThreshold || 0.5;
 
         // Stats tracking
