@@ -96,6 +96,7 @@ const MOVEMENT = new Set([
 // 3–5s covers the anti-cheat case (too-fast mining / placing is the classic
 // trigger pattern on public servers).
 const GATHER_CRAFT = new Set([
+    '!obtainItem',
     '!collectBlocks',
     '!craftRecipe',
     '!smeltItem',

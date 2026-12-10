@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import Vec3 from 'vec3';
 import { expandBlockFamily } from '../../src/agent/library/skills/_shared.js';
 import { collectBlock, breakBlockAt, placeBlock, pickupNearbyItems, autoBreakStuckPlant } from '../../src/agent/library/skills/blocks.js';
 import { createMockBot } from '../helpers/mock-bot.js';
@@ -29,4 +30,37 @@ describe('blocks exports', () => {
       expect(typeof mod[name]).toBe('function');
     }
   );
+});
+
+describe('placeBlock (Voyager timeout-but-placed confirmation)', () => {
+  it('confirms placement when bot.placeBlock throws blockUpdate timeout but item count decremented', async () => {
+    const bot = createMockBot();
+    bot.modes = { isOn: () => false };
+    let count = 4;
+    bot.inventory.items = () => (count > 0 ? [{ name: 'cobblestone', count, type: 4 }] : []);
+    bot.inventory.findInventoryItem = () => (count > 0 ? { name: 'cobblestone', count, type: 4 } : null);
+    // Place outside the 250-block protected spawn zone
+    bot.entity.position = new Vec3(500, 64, 0);
+    bot.inventory.slots = [{ name: 'cobblestone', count, type: 4 }];
+    bot.blockAt = (pos) => {
+      if (pos.x === 502 && pos.y === 64 && pos.z === 0) {
+        return { name: 'air', position: pos };
+      }
+      if (pos.x === 502 && pos.y === 63 && pos.z === 0) {
+        return { name: 'dirt', position: pos };
+      }
+      return { name: 'air', position: pos };
+    };
+    bot.equip = vi.fn().mockResolvedValue(undefined);
+    bot.placeBlock = vi.fn().mockImplementation(async () => {
+      // Simulate server placing block (decrementing inventory) while client misses blockUpdate ack
+      count -= 1;
+      bot.inventory.slots = count > 0 ? [{ name: 'cobblestone', count, type: 4 }] : [];
+      throw new Error('Event blockUpdate:(502, 64, 0) did not fire within timeout of 5000ms');
+    });
+
+    const ok = await placeBlock(bot, 'cobblestone', 502, 64, 0);
+    expect(ok).toBe(true);
+    expect(bot.placeBlock).toHaveBeenCalledTimes(1);
+  });
 });
