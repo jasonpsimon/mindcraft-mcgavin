@@ -7,20 +7,32 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 ## Current state (live on develop)
 
 **Deployment:**
-- Running on gaming server (`/RAID/mindcraft-mcgavin`) in tmux session `mindcraft-mcgavin`, profile `ThatCoolGuyDude.json`, LLM `gemma-4-e4b` via LM Studio. Bot is **running** — StateTicker (BT-1), BootSnapshot (BT-8), LLM call telemetry (BT-3), DamageStream (BT-2), startup-window ordering fix (BT-12), MemoryRecall (BT-4), AutoRecovery stats (BT-5), Skill lifecycle (BT-7 + BT-7b), Goal lifecycle, and Pathfinder telemetry (BT-6) all verified live 2026-04-17.
-- Branch: `develop` — HEAD `185e97b` (BT-30e docs close-out; WB shipped-move lands on top of this). Most recent code ship 2026-04-23: **#30 Bot mode profiles — BT-30e docs close-out** (`185e97b`) — three-piece documentation/schema sweep that closes out the full #30 series. (1) `actions.js` `!botMode` description rewritten from a one-liner into a full LLM-facing explanation: names all four configured profiles (`survivor` / `assistant-server` / `assistant-user` / `auto`), explains the runtime-vs-configured distinction for `auto`, calls out the survivor goal-queue interaction with `!goal` (manual goals splice at queue head and push immediately), documents the assistant-user `<username>` arg requirement, and notes the auto 30-min idle flip. (2) Profile-JSON schema entries added to `profiles/defaults/_default.json`: `"mode_profile": "auto"` and `"assistant_user": ""` between `speak_model` and `modes` blocks — the canonical default schema so future profile authors see the field exists. (3) Live `ThatCoolGuyDude.json` updated with explicit `"mode_profile": "auto"` and `"assistant_user": ""` above the `modes` block — silences the `[ModeProfile] no mode_profile in profile JSON, defaulting to auto` warn that fired on every boot. No code-path changes; pure docs + config. Awaiting live verification: next reboot logs `[ModeProfile] init configured=auto` without the absent-field warning. Prior ship 2026-04-23: **#30 Bot mode profiles — BT-30d Survivor tier-up goal queue** (`c61f680`) — parallel `ModeProfile.survivorQueue` of `{goal, predicate, source}` entries plus `headIndex`. Seed ladder is per-tier (full set before advancing): wood pickaxe/sword/axe → stone pickaxe/sword/axe → iron pickaxe/sword/axe + helmet/chestplate/leggings/boots + shield → diamond pickaxe/sword/axe + helmet/chestplate/leggings/boots → netherite pickaxe/sword/axe + helmet/chestplate/leggings/boots (28 entries, exported as `SEED_LADDER`). Predicates plain item-name `{has: '<name>', min: N}` evaluated against `bot.inventory.slots` (covers armor slots 5-8 + offhand 45 — `items()` alone would miss equipped armor). Persistence at `bots/<agent.name>/survivor_queue.json` — load lazily on first arm, seed-from-SEED_LADDER if absent/malformed, writeFileSync after every advance/insert. Tick cadence 30s (`SURVIVOR_TICK_MS`, `.unref()`-ed) armed only when `runtime === 'survivor'`; immediate first tick after arming. Wired arm/disarm into every transition: setConfigured, `_dropToSurvivor` (BT-30c idle drop), auto sticky-return + chat-return (disarm), reconcileOnSpawn (arm survivor + auto-no-players, disarm auto-with-players). Each tick: defensive disarm on drift; natural-completion advance via self_prompter STOPPED + stoppedReason='user' + `_lastPushedGoal` matching head; predicate-satisfied advance; otherwise push head if self_prompter is STOPPED. Manual `!goal "<text>"` while runtime=survivor calls new `manualSurvivorInsert` which splices `{goal, predicate: null, source: 'manual'}` at `headIndex`, persists, force-pushes — operator goal jumps the line; previous head shifts down by one. Null-predicate manual entries advance only on natural completion. `actions.js` `!goal` handler branches on `agent.mode_profile?.runtime === 'survivor'`; assistant runtimes keep the existing self_prompter.start path unchanged. New `[ModeProfile]` log lines: `survivorQueue load fp=…` / `survivorQueue seed`, `survivor-timer armed tick_ms=30000 head=… queue_len=…` / `survivor-timer disarmed`, `survivorQueue push reason=…`, `survivorQueue advance reason=natural_completion|predicate_satisfied`, `survivorQueue manual-insert head=… queue_len=…`. Awaiting live verification: cold boot in survivor profile fires `survivor-timer armed` + `survivorQueue seed` + push of "Craft a wooden pickaxe"; ladder advances on each crafted item; manual `!goal` splices at head and pushes immediately. Prior ship 2026-04-22: **#30 Bot mode profiles — BT-30c auto idle-timeout drop-back** (`d8299ce`) — 30-minute sliding window of chat-to-bot activity. New `noteActivity(source)` on `ModeProfile` records every qualifying event and resets `lastActivityAt`; `_startIdleTimer/_stopIdleTimer/_checkIdle` handle a 60s-cadence interval armed only when `configured=auto && runtime=assistant`; `_dropToSurvivor` flips runtime assistant→survivor and resumes self_prompter when no qualifying chat has landed in `IDLE_MS` (30 min). Drop fires regardless of player presence — that's the whole point of auto. `noteActivity` also handles auto chat-return (re-grab): a chat-to-bot landing while auto is in survivor flips runtime back to assistant + pauses self_prompter, inverse of the idle drop. `agent.js` chat handler split: whispers always count as activity (DM by definition); open chat counts only when the message contains the bot's name (case-insensitive substring) — ambient in-range chatter does NOT reset the window. `reconcileOnSpawn` auto branch arms the timer when boot lands in auto+assistant. `[ModeProfile] runtime assistant->survivor reason=auto_idle_timeout idle_ms=...` log on every drop; `auto_chat_return` log on every re-grab. Awaiting live verification: `!botMode auto` → 30-min idle without addressing the bot logs `auto_idle_timeout` and resumes self_prompter; chatting with the bot's name re-grabs to assistant. Prior ship 2026-04-22: **#30 Bot mode profiles — BT-30b Assistant variants + sticky-return** (`ed49817`) — real `onPlayerOnlineChange` replaces the BT-30a stub. `assistant-server` pauses self_prompter on the first player join (other-count 0→1) and resumes on the last leave (1→0); `assistant-user` pauses/resumes only on the named user (`assistant_user` field in profile JSON, settable atomically via `!botMode assistant-user <username>`); `auto` sticky-return flips runtime survivor→assistant on any join (leave is no-op — BT-30c will own the drop-back via 5-min idle timer). New `reconcileOnSpawn()` handles the boot-time case where players are already online (mineflayer doesn't fire `playerJoined` for pre-existing players). `assistant_user` threaded through `ModeProfile` constructor + getJson/loadJson + atomic dual-writeback (`mode_profile` + `assistant_user`) to profile JSON. `!botMode` extended with optional username param; missing-username on `assistant-user` returns operator chat error with no state change. self_prompter not touched — `pause()` puts state in PAUSED which bypasses the circuit-breaker watchdog by construction (the planned new `stoppedReason` turned out unnecessary). Awaiting live verification: `!botMode assistant-server` pause-on-first-join + resume-on-last-leave; `!botMode assistant-user JP` keys only on JP's events; `!botMode auto` sticky-flips runtime on any join; profile-JSON dual writeback round-trips across restart. Prior ship 2026-04-22: **#30 Bot mode profiles — BT-30a skeleton** (`a903746`) — new `ModeProfile` class at `src/agent/mode_profile.js` (configured/runtime fields, four valid profiles `survivor`/`assistant-server`/`assistant-user`/`auto`, `auto` default if `mode_profile` missing from profile JSON), `!botMode` command added with full Rule-7 perimeter (actions.js + human_delays.INSTANT + chunk_wait.COMMAND_WHITELIST), `bot.on('playerJoined')` and `bot.on('playerLeft')` listeners wired in `agent.js` next to the existing chat/whisper handlers (stub `onPlayerOnlineChange` for now — sticky-return logic lands in BT-30b), profile-path stash `settings.profile_fp` added in `main.js` so `setConfigured` can writeback the updated `mode_profile` field on `!botMode`, invalid-profile path returns operator-facing chat error with no state change. `[ModeProfile]` init + `setConfigured` transition log lines emit on every change. Awaiting next reboot to verify `[ModeProfile] init configured=auto runtime=survivor` log line and `!botMode survivor` writeback. Prior ship 2026-04-21: **#7f Seed-aware Structure Oracle** (cubiomes-WASM + level.dat seed auto-discovery + `!findStructure` command + seed redaction in boot-snapshot) (`d860661`) — modes.js adds skyLight≥8 scope gate to the torch_placing mode update; skills.js `_impl_placeBreadcrumbTorch` fallback adds a solid-reference-block precondition returning `false` (wrapSkill abort) when no geometry exists, preventing the ~5s error loop that spammed placement-stream on every topside session. Prior ship 2026-04-20: **#6 strategic torch placement (left-wall convention)** (`ccf3f53`) — new `placeBreadcrumbTorch` helper in `src/agent/library/skills.js` (~100 lines) plus 1-Hz motion cache on `bot._lastMovement` in `modes.js self_preservation.update()`; strict left-wall torch placement with behind-bot floor fallback for open shafts; `digDown` + `torch_placing` both swapped to the new helper; `goToSurface` warn-logs non-left-wall torches on ascent as a wrong-direction signal. Prior ship 2026-04-20: **#2-follow-up water-breathing potion auto-use** (`eefdb52`) — ~108-line reflex added to `src/agent/modes.js` `self_preservation.update()`, preemptive drown defense at oxygen ≤14 with splash-preferred / drinkable-fallback paths, offhand swap-and-restore, skip-when-shield-raised perimeter. Layers on top of BT-2 L3 turtle-helmet and BT-10g reactive surfacing. Awaiting natural-trigger verification (river/ocean crossing with water_breathing potion in inventory). See Recently completed for the full 2026-04-17 observability bundle.
+- Running on gaming server (`/RAID/mindcraft-mcgavin`) in tmux session `mindcraft-mcgavin`, profile `ThatCoolGuyDude.json`. Inference is now **engine-agnostic** via `OpenAICompatible` (`llama-server`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, Jan, LocalAI, plus cloud APIs — no vendor lock-in). Observability stack (BT-1..BT-12) verified live 2026-04-17; Phases 0–5 (`#36`–`#41`) and selective upstream ports (`#42`) are merged on `develop` and awaiting next live server pull + reboot verification.
+- Branch: `develop` — HEAD `f39aedb` (PR #10 `README.md` refresh for engine-agnostic setup & Phases 0–5 architecture). Recent merged PRs on `develop`:
+  - **PR #10 (`f39aedb`)** — `README.md` rewritten for engine-agnostic local/cloud LLMs, zero-LLM survivor architecture, and Phases 0–5 subsystems.
+  - **PR #9 (`2610c3c`) — `#42` Selective Upstream Ports:** CWD-independent `import.meta.url` / `process.execPath` paths, runtime `eslint` deps, refreshed cloud model defaults (dead `glhf.js` removed), Replicate Gemini/embed fixes, and MindServer real activity status (`action.kind`) + hardened `minecraft-assets` item/armor icon proxy.
+  - **PR #8 (`545be0b`) — `#41` Phase 5:** Table-driven `intent_router` (noise filter, <50ms zero-LLM family queries, parallel act-and-chat), engine-agnostic capability-gated `json_schema` self-prompting with truncated-JSON recovery, and compact observations + underground biome override.
+  - **PR #7 (`103c9b8`) — `#40` Phase 4:** `PriorityArbiter` + bottom-up cascading teardown, out-of-band `emergencyStop`, per-goal damage-burst interrupt threshold, HP-weighted food utility scorer (8× saturation at HP < 8), and zero-LLM idle maintenance (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`).
+  - **PR #6 (`44dfd69`) — `#39` Phase 3:** Baritone 5-neighbor `avoidBreaking`, diagonal hazard check, 5-step lookahead + `isSafeToCancel`, vein coalescing & Y-level branch mining, demand-driven `BlockTracker`, natural-terrain `placeBlock` guard, `Math.floor` `breakBlockAt`, and unexpected-mount auto-dismount.
+  - **PR #5 (`a28b0d9`) — `#38` Phase 2:** `ReplanGovernor` loop breaker, `InventoryFreshness` post-death gate, `playerCollect` self-guard, `AdaptiveBlockBlacklist`, 2× target hysteresis, dual-axis `unstuck`, and `ConfidenceEngine` Wilson tuning (`0.78`, `z = 1.28`).
+  - **PR #4 (`6c9990a`) — `#37` Phase 1:** Engine-agnostic `OpenAICompatible` adapter + zero-LLM deterministic `obtainItem` survivor ladder (`wood → stone → iron → diamond`), `BehaviourStack`, `ContainerMemory`, and Voyager/AltoClef primitive hardening.
+  - **PR #3 (`ded1e7b`) — `#36` Phase 0:** KV-cache-friendly `ContextBuilder`, single shared query embedding + `Promise.all`, `finish_reason === 'length'` fix, and unified `RULE_PATTERNS` persistent rules.
+  - *(Prior ships `#30` BT-30a–e mode profiles @ `185e97b`, `#7f` cubiomes-WASM structure oracle @ `2ab1fdd`, `#6` left-wall torches @ `ccf3f53`, and `#2` water-breathing reflex @ `eefdb52` remain documented in their respective entries below.)*
+- Test suite: `npm test` (Vitest) — **33 test files, 200 tests passing** (including `skills.js` public-export contract + ESLint `no-undef` guard, full empty-inventory → `iron_pickaxe` deterministic tech-tree run, and unit coverage for Phases 0–5 + `#42`).
 - Bot settings: `minecraft_version: "1.21.4"` (translates through ViaBackwards 5.0.4 installed on server) and default host/port.
-- Project docs live at repo root: `DESIGN_PHILOSOPHY.md`, `CODE_RULES.md` (7 rules; Rule 7 "Complete the perimeter" added 2026-04-15), `WHITEBOARD.md` (this file).
+- Project docs live at repo root: `README.md`, `DESIGN_PHILOSOPHY.md`, `CODE_RULES.md` (7 rules; Rule 7 "Complete the perimeter" added 2026-04-15), `WHITEBOARD.md` (this file).
 
 **Stability:**
 - ViaBackwards holding (0 disconnects across multi-hour windows). Mutex balanced; all bot-mutating paths serialized via `withBotLock`.
-- Survival: `maxDropDown=3`, `autoEat startAt=19`, `_configureTerrainSafeMovements` applied to every Movements instance we control.
-- `self_preservation` reflex paths (drowning, sand/gravel, lava/fire, low-health flee) audited and confirmed mutex-bypass-safe via `interrupts:['all']`.
-- Safe Movements Stage 1: `bot.collectBlock.movements` now configured with `maxDropDown=3 / digCost=10 / canSwim=true / terrain-safe` — no more straight-down vertical shafts during `!collectBlocks`. Full audit tracked under #12.
+- Survival: `maxDropDown=3`, `autoEat startAt=19` with dynamic HP-weighted food scoring (8× saturation priority at HP < 8, `#40`), `_configureTerrainSafeMovements` + Baritone 5-neighbor `safeToBreak`, diagonal hazards, 5-step path lookahead + `isSafeToCancel`, natural-terrain `placeBlock` guard, `Math.floor` `breakBlockAt`, and unexpected-mount auto-dismount (`#39`).
+- Preemption & reflexes: `PriorityArbiter` + cascading teardown, out-of-band `emergencyStop`, per-goal damage-burst interrupt threshold (6 HP / 3s on non-combat goals; disabled during intentional combat), and zero-LLM idle maintenance (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`) (`#40`). `self_preservation` reflex paths remain mutex-bypass-safe via `interrupts:['all']`.
+- Safe Movements Stage 1: `bot.collectBlock.movements` configured with `maxDropDown=3 / digCost=10 / canSwim=true / terrain-safe` — no more straight-down vertical shafts during `!collectBlocks`. Full audit tracked under `#12`.
 - Bot escapes spawn zone in 1 hop (226 → 265 blocks observed), 0 fall deaths post-hardening.
 
 **Inventory management (final shape):**
-- 5-tier classification priority chain in `snapshotInventory`: **SINGLETON_KEEPS → BED_GROUP → STACK_CAPS → TIERED_ITEMS → getItemValue**.
+- 6-tier classification priority chain in `snapshotInventory`: **Priority 0 `BehaviourStack` active-task prerequisites (`#37`) → SINGLETON_KEEPS → BED_GROUP → STACK_CAPS → TIERED_ITEMS → getItemValue**.
+- `InventoryFreshness` gate (`#38`): marks inventory stale on `death` / `respawn` / goal advance until server slot sync (2.5s fallback) so pre-death slots never falsely satisfy `survivorQueue` predicates; `giveToPlayer` `playerCollect` listener ignores self-pickup.
+- Persistent `ContainerMemory` (`#37`): caches observed chest/barrel/shulker/ender-chest contents in `./bots/<name>/containers.json` with lazy chunk-loaded validation and `try/finally` container closes.
 - SINGLETON_KEEPS (keep 1): crafting_table, furnace, bow, shield, flint_and_steel, bucket, water_bucket.
 - BED_GROUP: 1 bed of any color across 17 variants.
 - STACK_CAPS (keep 1 stack): 30+ resources/materials, ender_pearl capped at 16.
@@ -38,9 +50,12 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 - `escapeProtectedZone` replaces `escapeSpawnZone` as the primary escape function. Phase 1 delegates to `escapeSpawnZone` for spawn zones, phase 2 handles village/structure zones by walking away from the zone center using directional hops. Escape buffer is 50% of zone radius (e.g., radius 250 → target 375). `agent.js` spawn-event hook updated to call `escapeProtectedZone`.
 - Perimeter plugged: `breakBlockAt`, `placeBlock`, `safeToss`, `autoBreakStuckPlant`, AND `collectBlock` all consult the zone check. `collectBlock` leak was caught post-deploy and fixed; motivated Rule 7.
 
-**LLM interaction & memory:**
-- ContextBuilder active (`use_context_builder: true`) — conversation prompts route through episodic + long-term memory at priority 6.
-- D1 shipped: legacy `history.memory` 500-char summary deprecated when ContextBuilder is enabled. `promptMemSaving` call skipped; `$MEMORY` removed from coding template. Episodic capture still runs unconditionally. No more "Memory truncated" warnings.
+**LLM interaction, determinism & memory:**
+- **Engine-agnostic LLM layer (`#37`):** `OpenAICompatible` handles any OpenAI-compatible server (`llama-server`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, etc.) with `LMStudio` and `VLLM` as thin subclasses, plus updated cloud providers (`#42`).
+- **Deterministic survivor execution (`#37`):** `ModeProfile._survivorTick` executes structured `SEED_LADDER` items via `obtainItem()` with zero LLM calls, escalating to `self_prompter` only after 2 failures on the same head or for free-form manual `!goal` entries.
+- **KV-cached `ContextBuilder` (`#36`):** Static identity/rules separated from dynamic `[Current Context]` (spliced before the final turn for prefix cache reuse); single shared query embedding + `Promise.all` across command docs, episodic memory, and long-term memory; legacy 500-char `history.memory` deprecated (D1).
+- **Chat & self-prompting (`#38`, `#41`):** Table-driven `intent_router` filters server noise, answers common family queries in <50ms with 0 LLM calls, and dispatches parallel `!goToPlayer` on `"come help me!"`; `Priority.SELF` uses capability-gated `json_schema` output with progressive truncated-JSON recovery and automatic unconstrained fallback; `ReplanGovernor` breaks spin/oscillation loops with graduated backoff; `ConfidenceEngine` tuned to `0.78` (`z = 1.28`) for reliable HIGH procedural bypass.
+- **Spatial & observation efficiency (`#39`, `#41`):** Demand-driven `BlockTracker` accelerates `world.getNearestBlock()`; `full_state.js` reports `"underground"` biome override (`y < 60 && skyLight < 8`) and exposes real `action.kind` status to the MindServer dashboard (`#42`).
 - AutoRecovery `cannot_smelt` handler: classifies `!smelt("X")` failures into 4 groups — ore-drops-directly (Group A, tell LLM), ore-needs-raw-form (Group B, auto-correct), vanilla-smeltable (Group C), plus FURNACE_FUELS and SMELT_FINAL_PRODUCTS meta-confusion handlers.
 
 **Observability (fully active on `develop` — see Recently completed for per-item ship detail):**
@@ -63,148 +78,6 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 ---
 
 ## In-progress
-
-### #42. Selective Upstream Ports from `mindcraft-bots/mindcraft:develop`
-
-**Status:** 🚢 shipped awaiting live verification — selectively ported the 6 valuable fixes/features from the 27 upstream commits ahead on `mindcraft-bots/mindcraft:develop` without merging upstream history or disrupting Phases 0–5:
-
-1. **CWD-independent internal paths (`7e4ba9c`):** `src/agent/coder.js`, `src/models/prompter.js`, and `src/process/agent_process.js` resolve internal template/profile/worker paths via `import.meta.url` and spawn `process.execPath` instead of bare `'node'`.
-2. **Runtime `eslint` dependencies (`8252111`):** moved `eslint`, `@eslint/js`, `globals`, and `eslint-plugin-no-floating-promise` from `devDependencies` to `dependencies` in `package.json`.
-3. **Updated cloud model defaults & dead GLHF removal (`c946dd2`, `ed822b8`, `156ed3c`, `13285ef`, `4f07e90`):** updated fallback IDs in `claude.js`, `gpt.js`, `grok.js`, `huggingface.js`, `profiles/claude_thinker.json`, `profiles/gemini.json`; removed defunct `src/models/glhf.js` and `GHLF_API_KEY` from `keys.example.json`.
-4. **Replicate Gemini & `embed()` fixes (`832cf8d`):** updated `src/models/replicate.js` to fold `systemMessage` and use `run()` for Gemini models plus dedicated embedding model fallback, preserving BT-3b `withLLMMetrics`.
-5. **Dashboard real agent status (`f81bc14`) + Inventory item icons UI (`8a5a3f8`):** `src/agent/library/full_state.js` exposes color-coded `action.kind` (`acting` including Phase 1 deterministic survivor / `chatting` / `thinking` / `stopped` / `idle`); `src/mindcraft/mindserver.js` adds path-validated `/assets/item/:agent/:name.png` texture proxy (`minecraft-assets`); `src/mindcraft/public/index.html` renders armor + inventory icons and status colors.
-
-*(Note: `16e8d06` `equipHighestAttack` comparator fix was already shipped in `src/agent/library/skills/combat.js`.)*
-
----
-
-### #41. Phase 5 — Kid-Friendly Intent Router, Engine-Agnostic Constrained Self-Prompting & Compact Observations
-
-**Status:** 🚢 shipped awaiting live verification — completes the 6-phase upgrade roadmap (`#36`–`#41`). Replaces the 155-line inline chat regex chain in `agent.js` with a table-driven zero-LLM intent router, adds engine-agnostic capability-gated structured self-prompting with automatic fallback, and introduces compact observation helpers for small-context models.
-
-**What shipped.**
-1. **Table-Driven Intent Router (`src/agent/intent_router.js`, `src/agent/agent.js`):**
-   - `SYSTEM_MESSAGE_PATTERNS` (`isSystemNoise`): drops `[Server]`/`[Console]`/join/leave/advancement/death broadcasts before they reach the LLM.
-   - Declarative `INTENT_HANDLERS` registry (Code Rule 1) covering:
-     - **Zero-LLM instant family queries (<50ms, 0 LLM calls):** `"where are you?"` (coords + dimension + distance), `"what are you doing?"` (mode/goal/action), `"how's your health?"` (HP + hunger), `"do you have <item>?"` (`ItemCatalogue` count), `"find a village / mansion / outpost / ..."` (`#7f` Structure Oracle `!findStructure`), and `"remember that X is Y"` (`long_term_memory.store`).
-     - **Parallel "Act Now, Chat Warmly":** compound help requests (`"come help me!"`) dispatch `!goToPlayer` immediately (<50ms) while still falling through to the LLM for a warm social reply.
-     - All existing natural-language goal/rule/urgent-compound handlers extracted cleanly out of `agent.js` (net -103 lines in `agent.js`).
-2. **Engine-Agnostic Constrained Self-Prompting (`src/models/structured_command.js`, `src/models/openai_compatible.js`, `src/models/prompter.js`, `src/agent/commands/index.js`, `src/utils/retry.js`, `settings.js`):**
-   - `buildCommandJsonSchema(getAvailableCommandNames())`: emits standard OpenAI-compatible `response_format: { type: 'json_schema' }` constraining `Priority.SELF` ticks to `{ cmd: "<valid !command>", args: [...] }` with `max_tokens: 96`.
-   - `parseStructuredCommand`: formats JSON to canonical `!cmd(args...)` syntax with MemorySmith's progressive truncated-JSON fallback parser and plain-text passthrough.
-   - **Automatic engine-agnostic fallback:** `isNonRetryable` in `retry.js` fails fast on 400/422/501/`response_format` errors; `OpenAICompatible` caches `_structuredOutputUnsupported = true` once and retries unconstrained cleanly on any backend that lacks grammar/JSON-schema support (`settings.structured_self_prompting`, default `true`).
-3. **Compact Observation Helpers (`src/memory/compact_observations.js`, `src/agent/library/full_state.js`):**
-   - `getEffectiveBiome` wired into `full_state.js`: reports `"underground"` when `y < 60 && skyLight < 8` (Voyager pattern).
-   - `buildCompactVoxels` (deduplicated nearby blocks), `buildNearestEntities` (nearest-first summary), `computeInventoryDiff` (`+N / -N` delta), and `filterTaskRelevantInventory` (goal/tool/utility-prioritized cap).
-
-**Verification:** `node --check` clean on all 10 modified/created source files; Vitest **32/32 test files, 198/198 tests passing**.
-
----
-
-### #40. Phase 4 — Clean Survival Preemption & Zero-LLM Maintenance Loops
-
-**Status:** 🚢 shipped awaiting live verification — adds clean priority preemption with bottom-up cascading teardown, out-of-band emergency stop + per-goal damage interrupt thresholds, HP-weighted food utility scoring, and three zero-LLM idle maintenance loops (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`).
-
-**What shipped.**
-1. **Priority Arbiter, Cascading Teardown & Out-of-Band Emergency Stop (`src/agent/survival/priority_arbiter.js`, `src/agent/action_manager.js`, `src/agent/agent.js`):**
-   - `PriorityArbiter` + `teardownSubtree`: preempts lower-priority behaviors cleanly, cascading `onExit()` bottom-up down the active subtree while preserving task state for resume.
-   - Out-of-band `emergencyStop` (also exposed via `ActionManager.emergencyStop(reason)`): bypasses command/mutex queues immediately, halting pathfinder, active digging, control states, deterministic `ModeProfile` abort controller, and queued resume.
-   - `getDamageInterruptThreshold` / `shouldInterruptOnDamage`: default `6` HP damage-burst threshold over a 3s window during non-combat goals, automatically disabled (`0`) for intentional combat/hunting goals; wired into `agent.js` `health` listener.
-2. **HP-Weighted Food Utility Scorer (`src/agent/survival/food_scorer.js`, `src/agent/agent.js`):**
-   - Declarative vanilla `FOOD_STATS` lookup table with AltoClef's **8× saturation weight when `health < 8`** (`scoreFoodItem`, `selectBestFood`, `getAutoEatBannedFood`).
-   - Dynamically adapts `bot.autoEat.options.priority` (`saturation` at low HP vs `foodPoints` at high HP) and `bannedFood` (preserves golden apples when healthy, avoids rotten flesh/raw chicken unless starving, always bans toxic items).
-3. **Zero-LLM Survival Maintenance Loops (`src/agent/survival/maintenance.js`, `src/agent/modes.js`):**
-   - `hygiene_watchdog` (idle-only, 10s cadence): releases stuck sneak, closes abandoned container windows, clears stuck cursor items, and equips higher-tier armor from inventory.
-   - `auto_sleep` (idle-only, 15s cadence): at night/thunderstorm in the Overworld outside protected zones with no hostiles within 10 blocks, finds a safe `3×2×1` footprint, places bed, sleeps (tracking `"Respawn point set"` / failure messages), and reclaims self-placed bed at dawn.
-   - `auto_maintenance` (idle-only, 20s cadence, `#33` expansion): zero-LLM crafting of sticks (`planks >= 4 && sticks < 8`) and torches (`coal >= 1 && sticks >= 1 && torches < 16`), plus smelting raw ore / cooking raw meat near a furnace with fuel.
-
-**Verification:** `node --check` clean on all 6 modified/created source files; Vitest **29/29 test files, 189/189 tests passing**.
-
----
-
-### #39. Phase 3 — Baritone Safety Heuristics, Smart Vein/Branch Mining & Demand-Driven BlockTracker
-
-**Status:** 🚢 shipped awaiting live verification — ports Baritone's core underground survival & mining heuristics, replaces repetitive wide `findBlocks` scans with an incremental spatial `BlockTracker`, and hardens block breaking/placement and unexpected mounts.
-
-**What shipped.**
-1. **Baritone Safety Heuristics (`src/agent/navigation/baritone_safety.js`, `src/agent/library/skills/_shared.js`, `src/agent/library/skills/movement.js`):**
-   - `checkSafeToBreak5Neighbor` / `isSafeToBreak5Neighbor`: checks `+Y, +X, -X, +Z, -Z` for lava/fluid pockets, falling ceiling blocks (`sand`/`gravel`/`dripstone`/`concrete_powder`), and unsupported horizontal falling blocks; wrapped directly into `createMovements(bot).safeToBreak` and `breakBlockAt` so every pathfinder & digging callsite inherits it automatically.
-   - `hasDiagonalHazard`: rejects diagonal moves with lava/magma/fire/cactus/berry-bush on either corner block.
-   - `isPathAheadSafe` (5-step lookahead) + `isSafeToCancel`: live lookahead watcher in `goToGoal` aborts immediately if lava/fire enters the next 5 path nodes while refusing to cancel mid-air over >2-block drops.
-   - `scoreStandingPosition` & `findBestInteractPosition`: `StandingPositionCosts` (+30 on top of target, +10 underneath, +25 unsafe footing).
-   - `computeHostileAvoidancePenalty`: 1.5× spherical hostile avoidance ignoring neutral daytime spiders and non-aggro zombified piglins.
-2. **Smart Vein Coalescing & Y-Level Branch Mining (`src/agent/planner/mining_helpers.js`, `src/agent/library/skills/blocks.js`):**
-   - `ORE_OPTIMAL_Y` lookup table (`diamond -59`, `iron 16`, `gold -16`, `lapis 0`, `ancient_debris 15`, etc.).
-   - `coalesceVeinOrder`: groups vertically stacked (`+Y`/`-Y`) and face-adjacent connected ore blocks in `collectBlock` so veins mine in one pass while downgrading gravel-topped blocks to last.
-   - `planBranchStep`: anchors `branchPoint` and steps outward toward the ore's optimal Y-level while steering around lava via `isSafeToBreak5Neighbor`.
-3. **Demand-Driven `BlockTracker` (`src/agent/block_tracker.js`, `src/agent/library/world.js`, `src/agent/agent.js`):**
-   - Ref-counted, per-dimension spatial block cache capped at 100 positions/type, updated incrementally via `blockUpdate`, lazily validated/evicted on `getNearest()`.
-   - Hooked in `agent.js` (`startEvents`) for high-value workstations/chests/ores and integrated as a fast path in `world.getNearestBlock()`.
-4. **Build/Break & Mount Hardening (`src/agent/library/skills/blocks.js`, `src/agent/agent.js`):**
-   - `breakBlockAt`: floors coordinates with `Math.floor()` (fixes negative-coordinate off-by-1).
-   - `placeBlock`: `NATURAL_TERRAIN_CLEARABLE` whitelist prevents auto-breaking player-placed structures (chests, furnaces, planks, bricks, glass, beds, doors) when a target block is occupied.
-   - `agent.js`: `bot.on('mount')` auto-dismount guard (unless `bot._allowRiding`) prevents accidental boat/minecart/horse mounts from stalling Mineflayer `physicsTick`.
-
-**Verification:** `node --check` clean on all 8 modified/created source files; Vitest **26/26 test files, 181/181 tests passing**.
-
----
-
-### #38. Phase 2 — Replan Governor, Freshness Gate, Dual-Axis Anti-Stuck & ConfidenceEngine Tuning
-
-**Status:** 🚢 shipped awaiting live verification — eliminates silent self-prompt spin loops, false goal completions on stale pre-death inventory slots, target thrashing across ravines/trees, false unstuck triggers during eating/flickering digs, and the mathematically unreachable `ConfidenceEngine` bypass threshold.
-
-**What shipped.**
-1. **Replan Governor (`src/agent/replan_governor.js`, `src/agent/self_prompter.js`, `src/agent/agent.js`, `src/agent/library/skills/blocks.js`):**
-   - Parameter-stripped action fingerprinting (`goal:cmd1,cmd2`) + 2-step oscillation pair detection (`stallThreshold = 5`).
-   - Cycle-settled progress gate: only calls `recordProgress()` when total inventory changes (with a non-query command), `bot._blocksPlacedThisCycle` increments, or a predicate advances — never on query-only commands (`!inventory`, `!nearbyBlocks`, etc.).
-   - Graduated backoff `[5s, 10s, 20s, 30s]` with `_stallAttempt` reset **only** on real progress or goal change (fixing MemorySmith's reset bug), plus corrective `[ReplanGovernor]` replan hints and per-tool concurrency caps.
-2. **Inventory Freshness Gate & `playerCollect` Self-Guard (`src/agent/inventory_freshness.js`, `src/agent/agent.js`, `src/agent/mode_profile.js`, `src/agent/library/skills/inventory.js`):**
-   - Marks `bot._isInventoryStale = true` on `death`, `respawn`, and goal advances; clears on server `window_items` / `updateSlot` sync (with a 2.5s safety fallback timeout). `ModeProfile._evaluatePredicate` short-circuits `false` while stale so pre-death slots never falsely advance `survivorQueue`.
-   - Fixed `giveToPlayer`'s `playerCollect` listener to ignore `collector.username === bot.username` (and unrelated entities) using `bot.on` + `try / finally { bot.off }` instead of `bot.once`.
-3. **Dual-Axis Stuck Detection + Adaptive Blacklist + 2× Target Hysteresis (`src/agent/planner/adaptive_blacklist.js`, `src/agent/library/skills/blocks.js`, `src/agent/modes.js`):**
-   - `AdaptiveBlockBlacklist` stores `{ failures, bestDistSq, bestPickaxeTier, blockedAt }` per coordinate and auto-unblacklists when the bot moves significantly closer (`distSq < bestDistSq * 0.5`), upgrades its pickaxe, or the scaled TTL expires.
-   - `selectWithHysteresis` applies AltoClef's 2× distance hysteresis (`distSq < prevDistSq / 4`) inside `collectBlock` to eliminate cross-ravine target oscillation.
-   - `modes.js` `unstuck` upgraded to dual-axis detection: pauses timer while `bot.autoEat.isEating` or `bot._potionDrinking`, and only resets `stuck_time` on digging progress when the tracked target block actually becomes air (not when `targetDigBlock` flickers).
-4. **ConfidenceEngine + ProceduralMemory Resolution (`src/memory/confidence_engine.js`, `src/memory/procedural_memory.js`, `settings.js`):**
-   - Lowered `highThreshold` from mathematically unreachable `0.98` (which required ~189 consecutive zero-failure identical hits under `z = 1.96`) to `0.78` with `z = 1.28` (80% CI) so ~6–7 clean successes reliably trigger HIGH bypass.
-   - Stripped dynamic `(N more goals queued after this one.)` from `_normalizeMessage` and omitted volatile `biome`/`timeLabel` from the hash when a `goal` is active.
-
-**Verification:** `node --check` clean on all 12 modified/created source files; Vitest **23/23 test files, 169/169 tests passing**.
-
----
-
-### #37. Phase 1 — Engine-Agnostic LLM Adapter + Deterministic `obtainItem` Resource Executor
-
-**Status:** 🚢 shipped awaiting live verification — eliminates LM Studio vendor lock-in via a first-class OpenAI-compatible engine adapter (`llama.cpp`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, Jan, KoboldCpp, TabbyAPI, LocalAI) and executes structured `ModeProfile` `SEED_LADDER` items (`wood → stone → iron → diamond`) deterministically with **zero LLM calls**, escalating to `self_prompter` only after 2 failures on the same head or for free-form manual `!goal` entries.
-
-**What shipped.**
-1. **Engine-agnostic OpenAI-compatible adapter (`src/models/openai_compatible.js`, `src/models/_model_map.js`, `src/models/lmstudio.js`, `src/models/vllm.js`, `src/models/prompter.js`, `settings.js`):**
-   - `OpenAICompatible` (`static prefix = 'openai-compatible'`) handles `/v1/chat/completions` + `/v1/embeddings` for any OpenAI-compatible inference engine, with shallow-copied `turns` before `strictFormat`, `finish_reason === 'length'` safety (no cascading retries), `stripThinkTags`, `api_key` stripping, and `withLLMMetrics`.
-   - `LMStudio` and `VLLM` now subclass `OpenAICompatible` as thin backwards-compatible presets (zero duplication).
-   - `_model_map.js` registers `llamacpp`, `llama-server`, `mlx`, `local-openai`, `openai_compatible` aliases, sorts prefix matching longest-first, preserves `local/` → `ollama`, and defaults unprefixed custom-`url` profiles to `openai-compatible`.
-   - `prompter.js` threads top-level `profile.url` into `selectAPI()` and preserves `chat_model_profile.url` on the fallback `embedding_model`.
-2. **Scoped `BehaviourStack` (`src/agent/planner/behaviour_stack.js`, `src/utils/inventory_utils.js`):**
-   - AltoClef-style LIFO frame stack (`push` / `pop` / `withFrame` with guaranteed `finally` unwind).
-   - Wired into `snapshotInventory` at priority 0 so active craft/smelt/gather prerequisites are never discarded as junk mid-task.
-3. **Persistent `ContainerMemory` (`src/agent/container_memory.js`, `src/agent/library/skills/inventory.js`, `src/models/prompter.js`):**
-   - Persists observed chest/barrel/shulker/ender-chest contents to `./bots/<name>/containers.json`.
-   - Lazy validation evicts broken containers in loaded chunks while preserving unloaded chunk entries.
-   - `putInChest` / `takeFromChest` / `viewChest` wrapped in `try / finally` (`chestContainer.close()` always runs + `recordContainerSnapshot`).
-   - Appends a compact 1-line `Known chests:` summary into `poiContext` in `prompter.js`.
-4. **Declarative `ItemCatalogue` + Deterministic `obtainItem` (`src/agent/planner/item_catalogue.js`, `src/agent/planner/obtain_item.js`, `src/agent/commands/actions.js`, `src/agent/human_delays.js`):**
-   - Data-driven lookup tables (`ITEM_ALIASES`, `GENERIC_GROUPS`, `MINE_CATALOGUE`, `SMELT_CATALOGUE`, `MOB_DROP_CATALOGUE`, `CRAFT_CATALOGUE`) plus `minecraft-data` recipe fallback.
-   - 5-stage waterfall: inventory check → nearby ground drops → `ContainerMemory` withdrawal → recursive prerequisite resolution (obtaining crafting table first + 2-pass shared-ingredient top-up + `BehaviourStack` frame) → craft / smelt / mine / hunt.
-   - Strict cycle guard, `maxDepth = 14`, and `AbortSignal` / `bot.interrupt_code` preemption.
-   - New `!obtainItem(item_name, count)` command registered in `actions.js` and `human_delays.GATHER_CRAFT`.
-5. **Zero-LLM Survivor Ladder + Voyager/AltoClef Primitive Hardening (`src/agent/mode_profile.js`, `src/agent/library/skills/crafting.js`, `src/agent/library/skills/blocks.js`):**
-   - `ModeProfile._survivorTick` executes structured `{ has, min }` heads via `withBotLock` + `obtainItem()` directly (zero LLM calls), uses group-aware `countOwnedItems` in `_evaluatePredicate`, aborts cleanly on `manualSurvivorInsert` / mode switch, and escalates to `self_prompter` after 2 failures on the same goal (`settings.deterministic_survivor`, default `true`).
-   - `craftRecipe`: Voyager `failedCraftFeedback` reporting exact shortfall for the closest recipe (`You need: N more X, ...`).
-   - `smeltItem`: furnace session wrapped in `try / finally` so `bot.closeWindow(furnace)` always runs + overshoot-minimizing `_selectBestFitFuel`.
-   - `placeBlock`: Voyager timeout-but-placed confirmation (checks inventory count decrement or target block match when `bot.placeBlock()` throws timeout).
-
-**Verification:** `node --check` clean on all 17 modified/created files; Vitest 19/19 files, 156/156 tests passing (including full empty-inventory → `iron_pickaxe` deterministic tech-tree test, `OpenAICompatible` routing/adapter suite, `BehaviourStack`, `ContainerMemory`, `ModeProfile` deterministic execution & escalation, and hardened `craftRecipe`/`smeltItem`/`placeBlock` tests).
-
----
 
 ### 7f. Seed-aware structure oracle — client-side cubiomes-WASM
 
@@ -1242,9 +1115,151 @@ When the LLM requests a specific wood type (e.g., `oak_log`) that doesn’t exis
 
 ## Shipped — awaiting live verification
 
-### 36. Phase 0 — LLM Context Pipeline, KV-Cache Prefix, Shared Embeddings & Rule-7 Persistent Rules
+### 42. Selective Upstream Ports from `mindcraft-bots/mindcraft:develop` (`2610c3c`, PR #9; README refreshed in `f39aedb`, PR #10)
 
-**Status:** 🚢 shipped — awaiting live verification (PR #3). Closes the `Context Window Audit` ticket and fixes two bugs surfaced during the audit.
+**Status:** 🚢 shipped — awaiting live verification (`2610c3c`, PR #9). Selectively ported the 6 valuable fixes/features from the 27 upstream commits ahead on `mindcraft-bots/mindcraft:develop` without merging upstream history or disrupting Phases 0–5:
+
+1. **CWD-independent internal paths (`7e4ba9c`):** `src/agent/coder.js`, `src/models/prompter.js`, and `src/process/agent_process.js` resolve internal template/profile/worker paths via `import.meta.url` and spawn `process.execPath` instead of bare `'node'`.
+2. **Runtime `eslint` dependencies (`8252111`):** moved `eslint`, `@eslint/js`, `globals`, and `eslint-plugin-no-floating-promise` from `devDependencies` to `dependencies` in `package.json`.
+3. **Updated cloud model defaults & dead GLHF removal (`c946dd2`, `ed822b8`, `156ed3c`, `13285ef`, `4f07e90`):** updated fallback IDs in `claude.js`, `gpt.js`, `grok.js`, `huggingface.js`, `profiles/claude_thinker.json`, `profiles/gemini.json`; removed defunct `src/models/glhf.js` and `GHLF_API_KEY` from `keys.example.json`.
+4. **Replicate Gemini & `embed()` fixes (`832cf8d`):** updated `src/models/replicate.js` to fold `systemMessage` and use `run()` for Gemini models plus dedicated embedding model fallback, preserving BT-3b `withLLMMetrics`.
+5. **Dashboard real agent status (`f81bc14`) + Inventory item icons UI (`8a5a3f8`):** `src/agent/library/full_state.js` exposes color-coded `action.kind` (`acting` including Phase 1 deterministic survivor / `chatting` / `thinking` / `stopped` / `idle`); `src/mindcraft/mindserver.js` adds path-validated `/assets/item/:agent/:name.png` texture proxy (`minecraft-assets`); `src/mindcraft/public/index.html` renders armor + inventory icons and status colors.
+
+*(Note: `16e8d06` `equipHighestAttack` comparator fix was already shipped in `src/agent/library/skills/combat.js`. Vitest **33/33 test files, 200/200 tests passing**.)*
+
+---
+
+### 41. Phase 5 — Kid-Friendly Intent Router, Engine-Agnostic Constrained Self-Prompting & Compact Observations (`545be0b`, PR #8)
+
+**Status:** 🚢 shipped — awaiting live verification (`545be0b`, PR #8). Completes the 6-phase upgrade roadmap (`#36`–`#41`). Replaces the 155-line inline chat regex chain in `agent.js` with a table-driven zero-LLM intent router, adds engine-agnostic capability-gated structured self-prompting with automatic fallback, and introduces compact observation helpers for small-context models.
+
+**What shipped.**
+1. **Table-Driven Intent Router (`src/agent/intent_router.js`, `src/agent/agent.js`):**
+   - `SYSTEM_MESSAGE_PATTERNS` (`isSystemNoise`): drops `[Server]`/`[Console]`/join/leave/advancement/death broadcasts before they reach the LLM.
+   - Declarative `INTENT_HANDLERS` registry (Code Rule 1) covering:
+     - **Zero-LLM instant family queries (<50ms, 0 LLM calls):** `"where are you?"` (coords + dimension + distance), `"what are you doing?"` (mode/goal/action), `"how's your health?"` (HP + hunger), `"do you have <item>?"` (`ItemCatalogue` count), `"find a village / mansion / outpost / ..."` (`#7f` Structure Oracle `!findStructure`), and `"remember that X is Y"` (`long_term_memory.store`).
+     - **Parallel "Act Now, Chat Warmly":** compound help requests (`"come help me!"`) dispatch `!goToPlayer` immediately (<50ms) while still falling through to the LLM for a warm social reply.
+     - All existing natural-language goal/rule/urgent-compound handlers extracted cleanly out of `agent.js` (net -103 lines in `agent.js`).
+2. **Engine-Agnostic Constrained Self-Prompting (`src/models/structured_command.js`, `src/models/openai_compatible.js`, `src/models/prompter.js`, `src/agent/commands/index.js`, `src/utils/retry.js`, `settings.js`):**
+   - `buildCommandJsonSchema(getAvailableCommandNames())`: emits standard OpenAI-compatible `response_format: { type: 'json_schema' }` constraining `Priority.SELF` ticks to `{ cmd: "<valid !command>", args: [...] }` with `max_tokens: 96`.
+   - `parseStructuredCommand`: formats JSON to canonical `!cmd(args...)` syntax with MemorySmith's progressive truncated-JSON fallback parser and plain-text passthrough.
+   - **Automatic engine-agnostic fallback:** `isNonRetryable` in `retry.js` fails fast on 400/422/501/`response_format` errors; `OpenAICompatible` caches `_structuredOutputUnsupported = true` once and retries unconstrained cleanly on any backend that lacks grammar/JSON-schema support (`settings.structured_self_prompting`, default `true`).
+3. **Compact Observation Helpers (`src/memory/compact_observations.js`, `src/agent/library/full_state.js`):**
+   - `getEffectiveBiome` wired into `full_state.js`: reports `"underground"` when `y < 60 && skyLight < 8` (Voyager pattern).
+   - `buildCompactVoxels` (deduplicated nearby blocks), `buildNearestEntities` (nearest-first summary), `computeInventoryDiff` (`+N / -N` delta), and `filterTaskRelevantInventory` (goal/tool/utility-prioritized cap).
+
+**Verification:** `node --check` clean on all 10 modified/created source files; Vitest **32/32 test files, 198/198 tests passing**.
+
+---
+
+### 40. Phase 4 — Clean Survival Preemption & Zero-LLM Maintenance Loops (`103c9b8`, PR #7)
+
+**Status:** 🚢 shipped — awaiting live verification (`103c9b8`, PR #7). Adds clean priority preemption with bottom-up cascading teardown, out-of-band emergency stop + per-goal damage interrupt thresholds, HP-weighted food utility scoring, and three zero-LLM idle maintenance loops (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`).
+
+**What shipped.**
+1. **Priority Arbiter, Cascading Teardown & Out-of-Band Emergency Stop (`src/agent/survival/priority_arbiter.js`, `src/agent/action_manager.js`, `src/agent/agent.js`):**
+   - `PriorityArbiter` + `teardownSubtree`: preempts lower-priority behaviors cleanly, cascading `onExit()` bottom-up down the active subtree while preserving task state for resume.
+   - Out-of-band `emergencyStop` (also exposed via `ActionManager.emergencyStop(reason)`): bypasses command/mutex queues immediately, halting pathfinder, active digging, control states, deterministic `ModeProfile` abort controller, and queued resume.
+   - `getDamageInterruptThreshold` / `shouldInterruptOnDamage`: default `6` HP damage-burst threshold over a 3s window during non-combat goals, automatically disabled (`0`) for intentional combat/hunting goals; wired into `agent.js` `health` listener.
+2. **HP-Weighted Food Utility Scorer (`src/agent/survival/food_scorer.js`, `src/agent/agent.js`):**
+   - Declarative vanilla `FOOD_STATS` lookup table with AltoClef's **8× saturation weight when `health < 8`** (`scoreFoodItem`, `selectBestFood`, `getAutoEatBannedFood`).
+   - Dynamically adapts `bot.autoEat.options.priority` (`saturation` at low HP vs `foodPoints` at high HP) and `bannedFood` (preserves golden apples when healthy, avoids rotten flesh/raw chicken unless starving, always bans toxic items).
+3. **Zero-LLM Survival Maintenance Loops (`src/agent/survival/maintenance.js`, `src/agent/modes.js`):**
+   - `hygiene_watchdog` (idle-only, 10s cadence): releases stuck sneak, closes abandoned container windows, clears stuck cursor items, and equips higher-tier armor from inventory.
+   - `auto_sleep` (idle-only, 15s cadence): at night/thunderstorm in the Overworld outside protected zones with no hostiles within 10 blocks, finds a safe `3×2×1` footprint, places bed, sleeps (tracking `"Respawn point set"` / failure messages), and reclaims self-placed bed at dawn.
+   - `auto_maintenance` (idle-only, 20s cadence, `#33` expansion): zero-LLM crafting of sticks (`planks >= 4 && sticks < 8`) and torches (`coal >= 1 && sticks >= 1 && torches < 16`), plus smelting raw ore / cooking raw meat near a furnace with fuel.
+
+**Verification:** `node --check` clean on all 6 modified/created source files; Vitest **29/29 test files, 189/189 tests passing**.
+
+---
+
+### 39. Phase 3 — Baritone Safety Heuristics, Smart Vein/Branch Mining & Demand-Driven BlockTracker (`44dfd69`, PR #6)
+
+**Status:** 🚢 shipped — awaiting live verification (`44dfd69`, PR #6). Ports Baritone's core underground survival & mining heuristics, replaces repetitive wide `findBlocks` scans with an incremental spatial `BlockTracker`, and hardens block breaking/placement and unexpected mounts.
+
+**What shipped.**
+1. **Baritone Safety Heuristics (`src/agent/navigation/baritone_safety.js`, `src/agent/library/skills/_shared.js`, `src/agent/library/skills/movement.js`):**
+   - `checkSafeToBreak5Neighbor` / `isSafeToBreak5Neighbor`: checks `+Y, +X, -X, +Z, -Z` for lava/fluid pockets, falling ceiling blocks (`sand`/`gravel`/`dripstone`/`concrete_powder`), and unsupported horizontal falling blocks; wrapped directly into `createMovements(bot).safeToBreak` and `breakBlockAt` so every pathfinder & digging callsite inherits it automatically.
+   - `hasDiagonalHazard`: rejects diagonal moves with lava/magma/fire/cactus/berry-bush on either corner block.
+   - `isPathAheadSafe` (5-step lookahead) + `isSafeToCancel`: live lookahead watcher in `goToGoal` aborts immediately if lava/fire enters the next 5 path nodes while refusing to cancel mid-air over >2-block drops.
+   - `scoreStandingPosition` & `findBestInteractPosition`: `StandingPositionCosts` (+30 on top of target, +10 underneath, +25 unsafe footing).
+   - `computeHostileAvoidancePenalty`: 1.5× spherical hostile avoidance ignoring neutral daytime spiders and non-aggro zombified piglins.
+2. **Smart Vein Coalescing & Y-Level Branch Mining (`src/agent/planner/mining_helpers.js`, `src/agent/library/skills/blocks.js`):**
+   - `ORE_OPTIMAL_Y` lookup table (`diamond -59`, `iron 16`, `gold -16`, `lapis 0`, `ancient_debris 15`, etc.).
+   - `coalesceVeinOrder`: groups vertically stacked (`+Y`/`-Y`) and face-adjacent connected ore blocks in `collectBlock` so veins mine in one pass while downgrading gravel-topped blocks to last.
+   - `planBranchStep`: anchors `branchPoint` and steps outward toward the ore's optimal Y-level while steering around lava via `isSafeToBreak5Neighbor`.
+3. **Demand-Driven `BlockTracker` (`src/agent/block_tracker.js`, `src/agent/library/world.js`, `src/agent/agent.js`):**
+   - Ref-counted, per-dimension spatial block cache capped at 100 positions/type, updated incrementally via `blockUpdate`, lazily validated/evicted on `getNearest()`.
+   - Hooked in `agent.js` (`startEvents`) for high-value workstations/chests/ores and integrated as a fast path in `world.getNearestBlock()`.
+4. **Build/Break & Mount Hardening (`src/agent/library/skills/blocks.js`, `src/agent/agent.js`):**
+   - `breakBlockAt`: floors coordinates with `Math.floor()` (fixes negative-coordinate off-by-1).
+   - `placeBlock`: `NATURAL_TERRAIN_CLEARABLE` whitelist prevents auto-breaking player-placed structures (chests, furnaces, planks, bricks, glass, beds, doors) when a target block is occupied.
+   - `agent.js`: `bot.on('mount')` auto-dismount guard (unless `bot._allowRiding`) prevents accidental boat/minecart/horse mounts from stalling Mineflayer `physicsTick`.
+
+**Verification:** `node --check` clean on all 8 modified/created source files; Vitest **26/26 test files, 181/181 tests passing**.
+
+---
+
+### 38. Phase 2 — Replan Governor, Freshness Gate, Dual-Axis Anti-Stuck & ConfidenceEngine Tuning (`a28b0d9`, PR #5)
+
+**Status:** 🚢 shipped — awaiting live verification (`a28b0d9`, PR #5). Eliminates silent self-prompt spin loops, false goal completions on stale pre-death inventory slots, target thrashing across ravines/trees, false unstuck triggers during eating/flickering digs, and the mathematically unreachable `ConfidenceEngine` bypass threshold.
+
+**What shipped.**
+1. **Replan Governor (`src/agent/replan_governor.js`, `src/agent/self_prompter.js`, `src/agent/agent.js`, `src/agent/library/skills/blocks.js`):**
+   - Parameter-stripped action fingerprinting (`goal:cmd1,cmd2`) + 2-step oscillation pair detection (`stallThreshold = 5`).
+   - Cycle-settled progress gate: only calls `recordProgress()` when total inventory changes (with a non-query command), `bot._blocksPlacedThisCycle` increments, or a predicate advances — never on query-only commands (`!inventory`, `!nearbyBlocks`, etc.).
+   - Graduated backoff `[5s, 10s, 20s, 30s]` with `_stallAttempt` reset **only** on real progress or goal change (fixing MemorySmith's reset bug), plus corrective `[ReplanGovernor]` replan hints and per-tool concurrency caps.
+2. **Inventory Freshness Gate & `playerCollect` Self-Guard (`src/agent/inventory_freshness.js`, `src/agent/agent.js`, `src/agent/mode_profile.js`, `src/agent/library/skills/inventory.js`):**
+   - Marks `bot._isInventoryStale = true` on `death`, `respawn`, and goal advances; clears on server `window_items` / `updateSlot` sync (with a 2.5s safety fallback timeout). `ModeProfile._evaluatePredicate` short-circuits `false` while stale so pre-death slots never falsely advance `survivorQueue`.
+   - Fixed `giveToPlayer`'s `playerCollect` listener to ignore `collector.username === bot.username` (and unrelated entities) using `bot.on` + `try / finally { bot.off }` instead of `bot.once`.
+3. **Dual-Axis Stuck Detection + Adaptive Blacklist + 2× Target Hysteresis (`src/agent/planner/adaptive_blacklist.js`, `src/agent/library/skills/blocks.js`, `src/agent/modes.js`):**
+   - `AdaptiveBlockBlacklist` stores `{ failures, bestDistSq, bestPickaxeTier, blockedAt }` per coordinate and auto-unblacklists when the bot moves significantly closer (`distSq < bestDistSq * 0.5`), upgrades its pickaxe, or the scaled TTL expires.
+   - `selectWithHysteresis` applies AltoClef's 2× distance hysteresis (`distSq < prevDistSq / 4`) inside `collectBlock` to eliminate cross-ravine target oscillation.
+   - `modes.js` `unstuck` upgraded to dual-axis detection: pauses timer while `bot.autoEat.isEating` or `bot._potionDrinking`, and only resets `stuck_time` on digging progress when the tracked target block actually becomes air (not when `targetDigBlock` flickers).
+4. **ConfidenceEngine + ProceduralMemory Resolution (`src/memory/confidence_engine.js`, `src/memory/procedural_memory.js`, `settings.js`):**
+   - Lowered `highThreshold` from mathematically unreachable `0.98` (which required ~189 consecutive zero-failure identical hits under `z = 1.96`) to `0.78` with `z = 1.28` (80% CI) so ~6–7 clean successes reliably trigger HIGH bypass.
+   - Stripped dynamic `(N more goals queued after this one.)` from `_normalizeMessage` and omitted volatile `biome`/`timeLabel` from the hash when a `goal` is active.
+
+**Verification:** `node --check` clean on all 12 modified/created source files; Vitest **23/23 test files, 169/169 tests passing**.
+
+---
+
+### 37. Phase 1 — Engine-Agnostic LLM Adapter + Deterministic `obtainItem` Resource Executor (`6c9990a`, PR #4)
+
+**Status:** 🚢 shipped — awaiting live verification (`6c9990a`, PR #4). Eliminates LM Studio vendor lock-in via a first-class OpenAI-compatible engine adapter (`llama.cpp`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, Jan, KoboldCpp, TabbyAPI, LocalAI) and executes structured `ModeProfile` `SEED_LADDER` items (`wood → stone → iron → diamond`) deterministically with **zero LLM calls**, escalating to `self_prompter` only after 2 failures on the same head or for free-form manual `!goal` entries.
+
+**What shipped.**
+1. **Engine-agnostic OpenAI-compatible adapter (`src/models/openai_compatible.js`, `src/models/_model_map.js`, `src/models/lmstudio.js`, `src/models/vllm.js`, `src/models/prompter.js`, `settings.js`):**
+   - `OpenAICompatible` (`static prefix = 'openai-compatible'`) handles `/v1/chat/completions` + `/v1/embeddings` for any OpenAI-compatible inference engine, with shallow-copied `turns` before `strictFormat`, `finish_reason === 'length'` safety (no cascading retries), `stripThinkTags`, `api_key` stripping, and `withLLMMetrics`.
+   - `LMStudio` and `VLLM` now subclass `OpenAICompatible` as thin backwards-compatible presets (zero duplication).
+   - `_model_map.js` registers `llamacpp`, `llama-server`, `mlx`, `local-openai`, `openai_compatible` aliases, sorts prefix matching longest-first, preserves `local/` → `ollama`, and defaults unprefixed custom-`url` profiles to `openai-compatible`.
+   - `prompter.js` threads top-level `profile.url` into `selectAPI()` and preserves `chat_model_profile.url` on the fallback `embedding_model`.
+2. **Scoped `BehaviourStack` (`src/agent/planner/behaviour_stack.js`, `src/utils/inventory_utils.js`):**
+   - AltoClef-style LIFO frame stack (`push` / `pop` / `withFrame` with guaranteed `finally` unwind).
+   - Wired into `snapshotInventory` at priority 0 so active craft/smelt/gather prerequisites are never discarded as junk mid-task.
+3. **Persistent `ContainerMemory` (`src/agent/container_memory.js`, `src/agent/library/skills/inventory.js`, `src/models/prompter.js`):**
+   - Persists observed chest/barrel/shulker/ender-chest contents to `./bots/<name>/containers.json`.
+   - Lazy validation evicts broken containers in loaded chunks while preserving unloaded chunk entries.
+   - `putInChest` / `takeFromChest` / `viewChest` wrapped in `try / finally` (`chestContainer.close()` always runs + `recordContainerSnapshot`).
+   - Appends a compact 1-line `Known chests:` summary into `poiContext` in `prompter.js`.
+4. **Declarative `ItemCatalogue` + Deterministic `obtainItem` (`src/agent/planner/item_catalogue.js`, `src/agent/planner/obtain_item.js`, `src/agent/commands/actions.js`, `src/agent/human_delays.js`):**
+   - Data-driven lookup tables (`ITEM_ALIASES`, `GENERIC_GROUPS`, `MINE_CATALOGUE`, `SMELT_CATALOGUE`, `MOB_DROP_CATALOGUE`, `CRAFT_CATALOGUE`) plus `minecraft-data` recipe fallback.
+   - 5-stage waterfall: inventory check → nearby ground drops → `ContainerMemory` withdrawal → recursive prerequisite resolution (obtaining crafting table first + 2-pass shared-ingredient top-up + `BehaviourStack` frame) → craft / smelt / mine / hunt.
+   - Strict cycle guard, `maxDepth = 14`, and `AbortSignal` / `bot.interrupt_code` preemption.
+   - New `!obtainItem(item_name, count)` command registered in `actions.js` and `human_delays.GATHER_CRAFT`.
+5. **Zero-LLM Survivor Ladder + Voyager/AltoClef Primitive Hardening (`src/agent/mode_profile.js`, `src/agent/library/skills/crafting.js`, `src/agent/library/skills/blocks.js`):**
+   - `ModeProfile._survivorTick` executes structured `{ has, min }` heads via `withBotLock` + `obtainItem()` directly (zero LLM calls), uses group-aware `countOwnedItems` in `_evaluatePredicate`, aborts cleanly on `manualSurvivorInsert` / mode switch, and escalates to `self_prompter` after 2 failures on the same goal (`settings.deterministic_survivor`, default `true`).
+   - `craftRecipe`: Voyager `failedCraftFeedback` reporting exact shortfall for the closest recipe (`You need: N more X, ...`).
+   - `smeltItem`: furnace session wrapped in `try / finally` so `bot.closeWindow(furnace)` always runs + overshoot-minimizing `_selectBestFitFuel`.
+   - `placeBlock`: Voyager timeout-but-placed confirmation (checks inventory count decrement or target block match when `bot.placeBlock()` throws timeout).
+
+**Verification:** `node --check` clean on all 17 modified/created files; Vitest 19/19 files, 156/156 tests passing (including full empty-inventory → `iron_pickaxe` deterministic tech-tree test, `OpenAICompatible` routing/adapter suite, `BehaviourStack`, `ContainerMemory`, `ModeProfile` deterministic execution & escalation, and hardened `craftRecipe`/`smeltItem`/`placeBlock` tests).
+
+---
+
+### 36. Phase 0 — LLM Context Pipeline, KV-Cache Prefix, Shared Embeddings & Rule-7 Persistent Rules (`ded1e7b`, PR #3)
+
+**Status:** 🚢 shipped — awaiting live verification (`ded1e7b`, PR #3). Closes the `Context Window Audit` ticket and fixes two bugs surfaced during the audit.
 
 **What shipped:**
 - **KV-cache-friendly `ContextBuilder` + no duplicate turns (`src/memory/context_builder.js`, `src/models/prompter.js`):** Separated static, turn-invariant identity/rules (`systemPrompt`) from dynamic per-turn context (`dynamicContext`), spliced `[Current Context]` right before the final user/self-prompt turn so earlier conversation turns stay prefix-stable for LM Studio KV-cache reuse, and stopped duplicating `Conversation:` inside `systemPrompt` (which `lmstudio.js` was concatenating a second time via `strictFormat(turns)`).
@@ -1346,7 +1361,7 @@ When a player asks the bot for help ("come help me", `!comeHelp`), the bot navig
 
 **Command surface.**
 - `!comeHelp <player>` — explicit command, bot resolves target coords via the chosen source and pathfinds.
-- Natural-language trigger — "come help me", "I need help", "come to me" routed through existing chat handler → LLM action selection → `!comeHelp`.
+- Natural-language trigger — "come help me", "I need help", "come to me". *(Note: the **in-render** fast path already shipped in `#41` via `src/agent/intent_router.js`, dispatching `!goToPlayer` immediately in parallel with a warm LLM reply; `#32` remains open specifically for the **out-of-render / cross-dimension** coordinate relay.)*
 
 **Cross-dimensional travel.** If the player is in a different dimension, bot must traverse a portal. Deferred design — mark as sub-scope. For MVP, restrict to same-dimension and log a "player is in nether, can't reach from overworld yet" message if dimensions differ.
 
@@ -1376,7 +1391,7 @@ When a player asks the bot for help ("come help me", `!comeHelp`), the bot navig
 
 ### Context Window Audit
 
-**Status:** 🚢 shipped under #36 (Phase 0 — awaiting live verification). Audit confirmed the main prompt waste was (1) `ContextBuilder` embedding `Conversation:` inside `systemPrompt` while `LMStudio.sendRequest` sent `turns` a second time, (2) stale `!nearbyBlocks` accumulating in `history`, (3) dynamic per-turn `systemPrompt` defeating LM Studio KV-cache prefix reuse, and (4) 4 sequential embedding calls per turn. All four addressed in #36.
+**Status:** 🚢 shipped under `#36` (`ded1e7b`, PR #3 — awaiting live verification). Audit confirmed the main prompt waste was (1) `ContextBuilder` embedding `Conversation:` inside `systemPrompt` while the OpenAI-compatible client sent `turns` a second time, (2) stale `!nearbyBlocks` accumulating in `history`, (3) dynamic per-turn `systemPrompt` defeating prefix KV-cache reuse across local/OpenAI-compatible inference servers, and (4) 4 sequential embedding calls per turn. All four addressed in `#36` (and generalized engine-agnostically in `#37`).
 
 ---
 
@@ -1389,15 +1404,15 @@ When a player asks the bot for help ("come help me", `!comeHelp`), the bot navig
 Let the LLM do what it's good at — open-ended goal-setting, natural-language chat, high-level strategy. Program everything else — mechanical rules, state transitions, routine sub-goals.
 
 **Candidate areas (grow as we work):**
-- **Goal state machine** — gather_wood → craft_basic_tools → mine_stone → upgrade_tools → mine_iron → … as a deterministic state graph.
-- **Scripted sub-tasks** — "mine N of X ore" → find nearest, equip correct tool, path, dig, collect, repeat. Single high-level command.
-- **Inventory management** — auto-sort, auto-empty into chest, auto-pick-up. Some pieces already in AutoRecovery.
-- **Pathing preferences** — prefer known-safe terrain, avoid known-lava areas (memory of prior deaths).
-- **Food/sleep loop** — auto-eat (✅ shipped via #10) + auto-sleep at night when safe.
-- **Combat reflexes** — `self_defense` auto-equips best weapon (✅ partially via #4); program: strafe, block with shield, retreat at low health.
-- **Crafting plans** — auto-execute when prerequisites met (already have `getCraftingPlan`, just need auto-trigger).
-- **Pattern-matched chat responses** — common greetings, status queries → canned. Only escalate to LLM for unusual input.
-- **Auto-craft basic-need items** — torches when coal+stick available, sticks when oak_planks low, tools (best tier inventory supports). _(Surfaced 2026-04-14: bot's #5/#6 torch features silent-skipped because bot hadn't crafted any torches. **Torches shipped as #33 2026-04-20 (`22ed805`)** — awaiting live verification; sticks/tools follow-ups deferred.)_
+- **Goal state machine** — gather_wood → craft_basic_tools → mine_stone → upgrade_tools → mine_iron → … as a deterministic state graph. *(✅ shipped via `#37` — deterministic `obtainItem` + `ModeProfile._survivorTick` zero-LLM ladder)*
+- **Scripted sub-tasks** — "mine N of X ore" → find nearest, equip correct tool, path, dig, collect, repeat. Single high-level command. *(✅ shipped via `#37` `!obtainItem` + `#39` vein coalescing & Y-level branch mining)*
+- **Inventory management** — auto-sort, auto-empty into chest, auto-pick-up. *(✅ largely shipped via `#37` `BehaviourStack` + `ContainerMemory`, `#38` `InventoryFreshness` gate, `#40` `hygiene_watchdog` armor/cursor cleanup; auto-empty-to-home-chest remains open)*
+- **Pathing preferences** — prefer known-safe terrain, avoid known-lava areas. *(✅ largely shipped via `#39` Baritone 5-neighbor `safeToBreak`, diagonal hazards, 5-step lookahead, hostile avoidance, `BlockTracker`, and `#38` `AdaptiveBlockBlacklist`; death-location avoidance memory remains open)*
+- **Food/sleep loop** — auto-eat (✅ shipped via `#10` + upgraded with 8× low-HP saturation scorer in `#40`) + auto-sleep at night when safe (✅ shipped via `#40` `auto_sleep`).
+- **Combat reflexes** — `self_defense` auto-equips best weapon (✅ via `#4` / BT-10i), shield auto-raise (✅ BT-10e), creeper evade (✅ BT-10f), ranged close-distance (✅ BT-10d), per-goal damage-burst interrupt (✅ `#40`); strafing / advanced tactical retreat remain open.
+- **Crafting plans** — auto-execute when prerequisites met. *(✅ shipped via `#37` recursive `obtainItem` waterfall + `ItemCatalogue`)*
+- **Pattern-matched chat responses** — common status/location/inventory/structure queries → instant zero-LLM replies; only escalate to LLM for open-ended conversation. *(✅ shipped via `#41` table-driven `intent_router`)*
+- **Auto-craft basic-need items** — torches when coal+stick available, sticks when planks available, idle ore smelting / meat cooking. *(✅ torches shipped as `#33`, expanded to sticks + torches + idle furnace smelting/cooking in `#40` `auto_maintenance`)*
 
 ---
 
