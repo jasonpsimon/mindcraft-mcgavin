@@ -1,0 +1,90 @@
+appId: com.jasonpsimon.mindcraft-mcgavin
+productName: mindcraft-mcgavin
+copyright: Copyright © 2026 mindcraft-mcgavin contributors
+
+directories:
+  output: dist
+  buildResources: desktop/assets
+
+# Keep asar disabled so AgentProcess workers spawned with ELECTRON_RUN_AS_NODE=1,
+# minecraft-assets texture reads, and cubiomes-WASM files load natively on every OS.
+# AppImage SquashFS, macOS DMG, and Windows NSIS compress the bundle automatically.
+asar: false
+
+extraMetadata:
+  name: mindcraft-mcgavin
+  main: desktop/main.js
+
+files:
+  - package.json
+  - settings.js
+  - desktop/main.js
+  - desktop/helpers.js
+  - desktop/secret_store.js
+  - desktop/preload.cjs
+  - desktop/assets/**
+  - src/**
+  - profiles/**
+  - bots/execTemplate.js
+  - bots/lintTemplate.js
+  - node_modules/**
+  - "!node_modules/canvas/**"
+  - "!node_modules/node-canvas-webgl/**"
+  - "!node_modules/gl/**"
+  - "!node_modules/electron/**"
+  - "!node_modules/vitest/**"
+  - "!node_modules/@vitest/**"
+  - "!desktop/node_modules/**"
+  - "!ui/**"
+  - "!tests/**"
+  - "!docs/**"
+  - "!data/**"
+  - "!dist/**"
+  - "!**/*.map"
+
+linux:
+  icon: desktop/assets/icon.png
+  category: Game
+  maintainer: jasonpsimon
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-linux-${arch}.${ext}"
+  desktop:
+    entry:
+      Name: mindcraft-mcgavin
+      Comment: Autonomous Minecraft AI Companion Control Center
+      Categories: Game;Utility;
+
+win:
+  icon: desktop/assets/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-win-${arch}-${target}.${ext}"
+
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: mindcraft-mcgavin
+
+mac:
+  icon: desktop/assets/icon.png
+  category: public.app-category.games
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: "${productName}-${version}-mac-${arch}.${ext}"
+  # Unsigned builds default to ad-hoc signing; CI enables notarization automatically
+  # if CSC_LINK / APPLE_ID secrets are configured.
+  hardenedRuntime: false
+  gatekeeperAssess: false

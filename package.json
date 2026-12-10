@@ -1,5 +1,7 @@
 {
     "name": "mindcraft",
+    "version": "0.2.0",
+    "description": "Autonomous, engine-agnostic Minecraft AI companion with deterministic survival and cross-platform desktop UI",
     "type": "module",
     "dependencies": {
         "@anthropic-ai/sdk": "^0.17.1",
@@ -56,7 +58,11 @@
         "ui:dev": "npm --prefix ui run dev",
         "ui:build": "npm --prefix ui run build",
         "desktop:install": "npm --prefix desktop install",
-        "desktop:start": "npm --prefix desktop start"
+        "desktop:start": "npm --prefix desktop start",
+        "desktop:build:dir": "node desktop/scripts/build_desktop.mjs --dir",
+        "desktop:build:linux": "node desktop/scripts/build_desktop.mjs --linux",
+        "desktop:build:win": "node desktop/scripts/build_desktop.mjs --win",
+        "desktop:build:mac": "node desktop/scripts/build_desktop.mjs --mac"
     },
     "vitest": {
         "setupFiles": ["tests/helpers/vitest-setup.js"]
