@@ -159,6 +159,16 @@ describe('Phase D1 — MindServer Control & Discovery APIs', () => {
             expect(health.ok).toBe(true);
             expect(health.dataDir).toBe(path.resolve(tmpDir));
 
+            // Verify compiled Phase D2 shared UI assets are served cleanly by MindServer
+            const indexRes = await fetch(`${baseUrl}/`);
+            expect(indexRes.status).toBe(200);
+            const html = await indexRes.text();
+            expect(html).toContain('ui-assets/app.js');
+            const jsRes = await fetch(`${baseUrl}/ui-assets/app.js`);
+            expect(jsRes.status).toBe(200);
+            const cssRes = await fetch(`${baseUrl}/ui-assets/index.css`);
+            expect(cssRes.status).toBe(200);
+
             const putSettings = await fetch(`${baseUrl}/api/settings`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
