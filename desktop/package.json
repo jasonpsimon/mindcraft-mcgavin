@@ -1,0 +1,15 @@
+{
+  "name": "mindcraft-mcgavin-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-platform desktop companion shell for mindcraft-mcgavin",
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icons": "node scripts/generate_icons.mjs"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}
