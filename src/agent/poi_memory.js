@@ -504,3 +504,17 @@ function _onBlockUpdate(agent, oldBlock, newBlock) {
 export function registerFromOracle(agent, record) {
     return _register(agent, record, 'oracle');
 }
+
+/**
+ * Flush any pending debounced POI catalog save immediately (called during
+ * graceful shutdown so newly discovered POIs aren't dropped on app quit).
+ */
+export function flushPoiMemory(agent) {
+    if (_saveTimer) {
+        clearTimeout(_saveTimer);
+        _saveTimer = null;
+        if (agent) {
+            _saveCatalog(agent);
+        }
+    }
+}

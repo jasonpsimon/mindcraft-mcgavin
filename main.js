@@ -82,3 +82,15 @@ for (let profile of settings.profiles) {
     settings.profile_fp = profile;
     Mindcraft.createAgent(settings);
 }
+
+let shuttingDown = false;
+function handleSignal(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Main] Received ${signal} — shutting down gracefully...`);
+    Mindcraft.shutdownAll({ timeoutMs: 5000 }).finally(() => {
+        process.exit(0);
+    });
+}
+process.on('SIGINT', () => handleSignal('SIGINT'));
+process.on('SIGTERM', () => handleSignal('SIGTERM'));

@@ -59,12 +59,29 @@ const argv = yargs(args)
     })
     .argv;
 
+let activeAgent = null;
+let shuttingDown = false;
+
+function handleShutdownSignal(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Exit] event=signal signal=${signal}`);
+    try { activeAgent?.actions?.emergencyStop?.(`signal:${signal}`); } catch (_) {}
+    try { activeAgent?.flushState?.(); } catch (_) {}
+    try { activeAgent?.bot?.quit?.('Shutting down'); } catch (_) {}
+    process.exit(0);
+}
+
+process.on('SIGINT', () => handleShutdownSignal('SIGINT'));
+process.on('SIGTERM', () => handleShutdownSignal('SIGTERM'));
+
 (async () => {
     try {
         console.log('Connecting to MindServer');
         await serverProxy.connect(argv.name, argv.port);
         console.log('Starting agent');
         const agent = new Agent();
+        activeAgent = agent;
         serverProxy.setAgent(agent);
         await agent.start(argv.load_memory, argv.init_message, argv.count_id);
     } catch (error) {

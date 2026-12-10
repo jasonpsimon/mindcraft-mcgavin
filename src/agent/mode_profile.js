@@ -1003,6 +1003,22 @@ export class ModeProfile {
         }
         console.log(`[ModeProfile] loadJson configured=${this.configured} runtime=${this.runtime} assistant_user=${this.assistant_user || '(none)'}`);
     }
+
+    /**
+     * Stop background timers, abort any in-flight deterministic survivor step,
+     * and persist the survivor queue if loaded. Safe to call multiple times.
+     */
+    dispose() {
+        this._stopIdleTimer();
+        this._stopSurvivorTimer();
+        if (this._survivorAbortController) {
+            try { this._survivorAbortController.abort(); } catch { /* ignore */ }
+            this._survivorAbortController = null;
+        }
+        if (this._survivorLoaded && Array.isArray(this.survivorQueue) && this.survivorQueue.length > 0) {
+            this._saveSurvivorQueue();
+        }
+    }
 }
 
 /**

@@ -343,6 +343,43 @@ function removeListener(listener_socket) {
     }
 }
 
+export function closeMindServer() {
+    if (listenerInterval) {
+        clearInterval(listenerInterval);
+        listenerInterval = null;
+    }
+    agent_listeners.length = 0;
+
+    const currentIo = io;
+    const currentServer = server;
+    io = null;
+    server = null;
+
+    return new Promise((resolve) => {
+        const finishServer = () => {
+            if (!currentServer || !currentServer.listening) {
+                resolve();
+                return;
+            }
+            try {
+                currentServer.close(() => resolve());
+            } catch {
+                resolve();
+            }
+        };
+
+        if (currentIo) {
+            try {
+                currentIo.close(() => finishServer());
+                return;
+            } catch {
+                // fall through to HTTP server close
+            }
+        }
+        finishServer();
+    });
+}
+
 // Optional: export these if you need access to them from other files
 export const getIO = () => io;
 export const getServer = () => server;
