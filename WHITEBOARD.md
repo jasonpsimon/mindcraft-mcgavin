@@ -64,6 +64,20 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #42. Selective Upstream Ports from `mindcraft-bots/mindcraft:develop`
+
+**Status:** 🚢 shipped awaiting live verification — selectively ported the 6 valuable fixes/features from the 27 upstream commits ahead on `mindcraft-bots/mindcraft:develop` without merging upstream history or disrupting Phases 0–5:
+
+1. **CWD-independent internal paths (`7e4ba9c`):** `src/agent/coder.js`, `src/models/prompter.js`, and `src/process/agent_process.js` resolve internal template/profile/worker paths via `import.meta.url` and spawn `process.execPath` instead of bare `'node'`.
+2. **Runtime `eslint` dependencies (`8252111`):** moved `eslint`, `@eslint/js`, `globals`, and `eslint-plugin-no-floating-promise` from `devDependencies` to `dependencies` in `package.json`.
+3. **Updated cloud model defaults & dead GLHF removal (`c946dd2`, `ed822b8`, `156ed3c`, `13285ef`, `4f07e90`):** updated fallback IDs in `claude.js`, `gpt.js`, `grok.js`, `huggingface.js`, `profiles/claude_thinker.json`, `profiles/gemini.json`; removed defunct `src/models/glhf.js` and `GHLF_API_KEY` from `keys.example.json`.
+4. **Replicate Gemini & `embed()` fixes (`832cf8d`):** updated `src/models/replicate.js` to fold `systemMessage` and use `run()` for Gemini models plus dedicated embedding model fallback, preserving BT-3b `withLLMMetrics`.
+5. **Dashboard real agent status (`f81bc14`) + Inventory item icons UI (`8a5a3f8`):** `src/agent/library/full_state.js` exposes color-coded `action.kind` (`acting` including Phase 1 deterministic survivor / `chatting` / `thinking` / `stopped` / `idle`); `src/mindcraft/mindserver.js` adds path-validated `/assets/item/:agent/:name.png` texture proxy (`minecraft-assets`); `src/mindcraft/public/index.html` renders armor + inventory icons and status colors.
+
+*(Note: `16e8d06` `equipHighestAttack` comparator fix was already shipped in `src/agent/library/skills/combat.js`.)*
+
+---
+
 ### #41. Phase 5 — Kid-Friendly Intent Router, Engine-Agnostic Constrained Self-Prompting & Compact Observations
 
 **Status:** 🚢 shipped awaiting live verification — completes the 6-phase upgrade roadmap (`#36`–`#41`). Replaces the 155-line inline chat regex chain in `agent.js` with a table-driven zero-LLM intent router, adds engine-agnostic capability-gated structured self-prompting with automatic fallback, and introduces compact observation helpers for small-context models.
