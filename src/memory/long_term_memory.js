@@ -23,6 +23,7 @@
 
 import { formatAge, wordOverlapScore, initVectraIndex } from './memory_utils.js';
 import { logRecall } from '../observability/recall_log.js';
+import { resolveBotDir } from '../utils/paths.js';
 
 const VALID_CATEGORIES = ['place', 'resource', 'player', 'strategy', 'fact'];
 
@@ -31,7 +32,7 @@ export class LongTermMemory {
         this.agentName = agentName;
         this.embeddingModel = embeddingModel;
 
-        this.indexPath = `./bots/${agentName}/longterm_index`;
+        this.indexPath = resolveBotDir(agentName, 'longterm_index');
         this.index = null;
         this._indexReady = false;
 

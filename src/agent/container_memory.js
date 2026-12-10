@@ -11,6 +11,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
 import Vec3 from 'vec3';
+import { resolveBotDir } from '../utils/paths.js';
 
 const CONTAINER_BLOCK_NAMES = new Set([
     'chest',
@@ -35,7 +36,7 @@ function getDimension(bot) {
 export class ContainerMemory {
     constructor(agentName, options = {}) {
         this.agentName = agentName || 'default';
-        this.filePath = options.filePath || `./bots/${this.agentName}/containers.json`;
+        this.filePath = options.filePath || resolveBotDir(this.agentName, 'containers.json');
         this.persistEnabled = options.persist !== false;
         this.dimensions = {}; // { [dim]: { "x,y,z": { type, x, y, z, items, emptySlots, updatedAt } } }
         this.enderChest = null; // { items, emptySlots, updatedAt }

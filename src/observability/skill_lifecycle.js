@@ -68,6 +68,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 const ERROR_LOG_THROTTLE_MS = 10_000;
 const ARG_STRING_CAP = 80;
@@ -88,10 +89,11 @@ function _ensureInit() {
     if (_initialized) return;
     _initialized = true;
     if (_config.log_to_file) {
+        const targetPath = resolveTelemetryPath(_config.file_path);
         try {
-            fs.mkdirSync(path.dirname(_config.file_path), { recursive: true });
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
         } catch (err) {
-            console.warn(`[Skill] could not create data dir for ${_config.file_path}: ${err.message} — disabling file sink`);
+            console.warn(`[Skill] could not create data dir for ${targetPath}: ${err.message} — disabling file sink`);
             _config.log_to_file = false;
         }
     }
@@ -135,12 +137,13 @@ function _emit(record) {
             console.log(msg);
         }
         if (_config.log_to_file) {
-            fs.appendFile(_config.file_path, line + '\n', (err) => {
+            const targetPath = resolveTelemetryPath(_config.file_path);
+            fs.appendFile(targetPath, line + '\n', (err) => {
                 if (!err) return;
                 const now = Date.now();
                 if (now - _lastWriteErrorAt > ERROR_LOG_THROTTLE_MS) {
                     _lastWriteErrorAt = now;
-                    console.warn(`[Skill] file write error (${_config.file_path}): ${err.message}`);
+                    console.warn(`[Skill] file write error (${targetPath}): ${err.message}`);
                 }
             });
         }

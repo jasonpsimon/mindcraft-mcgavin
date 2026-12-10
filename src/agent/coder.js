@@ -6,6 +6,7 @@ import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import { Vec3 } from 'vec3';
 import {ESLint} from "eslint";
+import { resolveBotDir } from '../utils/paths.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -13,7 +14,7 @@ export class Coder {
     constructor(agent) {
         this.agent = agent;
         this.file_counter = 0;
-        this.fp = '/bots/'+agent.name+'/action-code/';
+        this.fp = resolveBotDir(agent.name, 'action-code');
         this.code_template = '';
         this.code_lint_template = '';
 
@@ -31,7 +32,7 @@ export class Coder {
         } catch (e) {
             console.warn('[Coder] bots/lintTemplate.js load failed, using empty template:', e.message);
         }
-        mkdirSync('.' + this.fp, { recursive: true });
+        mkdirSync(this.fp, { recursive: true });
     }
 
     async generateCode(agent_history) {
@@ -188,7 +189,7 @@ export class Coder {
         // } commented for now, useful to keep files for debugging
         this.file_counter++;
         
-        let write_result = await this._writeFilePromise('.' + this.fp + filename, src);
+        let write_result = await this._writeFilePromise(path.join(this.fp, filename), src);
         // This is where we determine the environment the agent's code should be exposed to.
         // It will only have access to these things, (in addition to basic javascript objects like Array, Object, etc.)
         // Note that the code may be able to modify the exposed objects.

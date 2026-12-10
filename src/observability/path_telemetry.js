@@ -94,6 +94,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 const DEFAULT_FILE_PATH = 'data/path-stream.jsonl';
 const ERROR_LOG_THROTTLE_MS = 10_000;
@@ -365,19 +366,20 @@ function _fmt(key, val) {
 }
 
 function _emitFile(r) {
+    const targetPath = resolveTelemetryPath(_filePath);
     if (!_dirEnsured) {
         try {
-            fs.mkdirSync(path.dirname(_filePath), { recursive: true });
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
             _dirEnsured = true;
         } catch (err) {
-            _throttleWarn(`[Path] could not create data dir for ${_filePath}: ${err.message} — disabling file sink`);
+            _throttleWarn(`[Path] could not create data dir for ${targetPath}: ${err.message} — disabling file sink`);
             _logToFile = false;
             return;
         }
     }
-    fs.appendFile(_filePath, JSON.stringify(r) + '\n', (err) => {
+    fs.appendFile(targetPath, JSON.stringify(r) + '\n', (err) => {
         if (!err) return;
-        _throttleWarn(`[Path] file write error (${_filePath}): ${err.message}`);
+        _throttleWarn(`[Path] file write error (${targetPath}): ${err.message}`);
     });
 }
 

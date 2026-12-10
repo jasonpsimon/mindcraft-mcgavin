@@ -49,6 +49,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 const require = createRequire(import.meta.url);
 
@@ -228,15 +229,16 @@ export function captureBootSnapshot(agent, settings) {
     }
 
     // --- JSON file dump (overwritten per boot) --------------------------
+    const snapshotPath = resolveTelemetryPath(BOOT_SNAPSHOT_FILE);
     try {
-        fs.mkdirSync(path.dirname(BOOT_SNAPSHOT_FILE), { recursive: true });
+        fs.mkdirSync(path.dirname(snapshotPath), { recursive: true });
         fs.writeFileSync(
-            BOOT_SNAPSHOT_FILE,
+            snapshotPath,
             JSON.stringify(record, null, 2),
             'utf-8'
         );
     } catch (err) {
-        console.warn(`[Boot] snapshot file write error (${BOOT_SNAPSHOT_FILE}): ${err.message}`);
+        console.warn(`[Boot] snapshot file write error (${snapshotPath}): ${err.message}`);
     }
 
     return record;

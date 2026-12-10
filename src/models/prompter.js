@@ -1,4 +1,5 @@
 import { readFileSync, mkdirSync, writeFileSync} from 'fs';
+import { resolveBotDir } from '../utils/paths.js';
 import { Examples } from '../utils/examples.js';
 import { getCommandDocs, getFilteredCommandDocs, initCommandDocEmbeddings, getAvailableCommandNames } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
@@ -140,17 +141,19 @@ export class Prompter {
         this.deltaState = new DeltaStateTracker();
         this.contextBuilder = new ContextBuilder(settings.context_builder || {});
         this.generationLock = new GenerationLock();
-        mkdirSync(`./bots/${name}`, { recursive: true });
+        const botDir = resolveBotDir(name);
+        const lastProfilePath = path.join(botDir, 'last_profile.json');
+        mkdirSync(botDir, { recursive: true });
         // BT-bundle(c): sync writeFileSync does not accept a callback — the
         // previous `(err) => throw ...` arrow was silently discarded by Node,
         // so a real write failure (ENOSPC, EACCES) would escape as an uncaught
         // throw with no structured log. Wrap in try/catch with [Prompter] log
         // and re-throw so the caller still sees the failure.
         try {
-            writeFileSync(`./bots/${name}/last_profile.json`, JSON.stringify(this.profile, null, 4));
+            writeFileSync(lastProfilePath, JSON.stringify(this.profile, null, 4));
             console.log("Copy profile saved.");
         } catch (err) {
-            console.error(`[Prompter] Failed to save profile ./bots/${name}/last_profile.json: ${err.message}`);
+            console.error(`[Prompter] Failed to save profile ${lastProfilePath}: ${err.message}`);
             throw err;
         }
     }
@@ -722,9 +725,9 @@ export class Prompter {
         let task_id = this.agent.task.task_id;
         let logDir;
         if (task_id == null) {
-            logDir = path.join(__dirname, `../../bots/${this.agent.name}/logs`);
+            logDir = resolveBotDir(this.agent.name, 'logs');
         } else {
-            logDir = path.join(__dirname, `../../bots/${this.agent.name}/logs/${task_id}`);
+            logDir = resolveBotDir(this.agent.name, 'logs', String(task_id));
         }
 
         await fs.mkdir(logDir, { recursive: true });

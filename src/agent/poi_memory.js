@@ -21,6 +21,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'fs';
 import { dirname } from 'path';
+import { resolveBotDir, resolveTelemetryPath } from '../utils/paths.js';
 
 // --- Configuration ---
 const DEFAULTS = {
@@ -196,9 +197,9 @@ function _botDimension(bot) {
 
 function _poiPath(agent) {
     try {
-        return `./bots/${agent.name}/poi_memory.json`;
+        return resolveBotDir(agent?.name || 'default', 'poi_memory.json');
     } catch {
-        return './bots/default/poi_memory.json';
+        return resolveBotDir('default', 'poi_memory.json');
     }
 }
 
@@ -256,13 +257,14 @@ function _saveCatalog(agent) {
 
 function _initJsonlSink() {
     try {
-        if (!existsSync('./data')) mkdirSync('./data', { recursive: true });
+        const dir = dirname(resolveTelemetryPath('poi-stream.jsonl'));
+        if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     } catch { /* ignore */ }
 }
 
 function _jsonl(event) {
     try {
-        appendFileSync('./data/poi-stream.jsonl', JSON.stringify(event) + '\n');
+        appendFileSync(resolveTelemetryPath('poi-stream.jsonl'), JSON.stringify(event) + '\n');
     } catch { /* silent per infrastructure convention */ }
 }
 

@@ -68,6 +68,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 // Hostile mob names — kept in sync with state_ticker.js's list. A shared
 // module would be cleaner once a third consumer exists (BT-10 Entity
@@ -118,7 +119,7 @@ export class DamageStream {
         this.agent = agent;
         this.logToConsole = options.log_to_console ?? true;
         this.logToFile = options.log_to_file ?? true;
-        this.filePath = options.file_path ?? 'data/damage-stream.jsonl';
+        this.filePath = resolveTelemetryPath(options.file_path ?? 'data/damage-stream.jsonl');
 
         this._lastDamage = null;
         this._prevVelocityY = 0;
