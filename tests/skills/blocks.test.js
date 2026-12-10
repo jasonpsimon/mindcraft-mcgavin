@@ -63,4 +63,44 @@ describe('placeBlock (Voyager timeout-but-placed confirmation)', () => {
     expect(ok).toBe(true);
     expect(bot.placeBlock).toHaveBeenCalledTimes(1);
   });
+
+  it('refuses to smash non-natural-terrain player blocks (e.g. chest) occupying target coord', async () => {
+    const bot = createMockBot();
+    bot.modes = { isOn: () => false };
+    bot.entity.position = new Vec3(500, 64, 0);
+    const cobble = { name: 'cobblestone', count: 4, type: 4 };
+    bot.inventory.items = () => [cobble];
+    bot.inventory.slots = [cobble];
+    bot.inventory.findInventoryItem = () => cobble;
+    bot.blockAt = (pos) => ({ name: 'chest', position: pos });
+    bot.dig = vi.fn();
+
+    const ok = await placeBlock(bot, 'cobblestone', 502, 64, 0);
+    expect(ok).toBe(false);
+    expect(bot.dig).not.toHaveBeenCalled();
+  });
+});
+
+describe('breakBlockAt (Baritone 5-neighbor safety & negative coords, Phase 3 / #39)', () => {
+  it('refuses to break a block directly adjacent to lava and floors negative coordinates', async () => {
+    const bot = createMockBot();
+    bot.modes = { isOn: () => false };
+    bot.entity.position = new Vec3(-500, 20, -500);
+    bot.blockAt = (pos) => {
+      if (pos.x === -502 && pos.y === 20 && pos.z === -500) {
+        return { name: 'stone', position: new Vec3(-502, 20, -500), canHarvest: () => true };
+      }
+      if (pos.x === -503 && pos.y === 20 && pos.z === -500) {
+        return { name: 'lava', position: new Vec3(-503, 20, -500) };
+      }
+      return { name: 'stone', position: pos };
+    };
+    bot.dig = vi.fn();
+
+    // Fractional negative coord -501.4 floors to -502
+    const ok = await breakBlockAt(bot, -501.4, 20.2, -500);
+    expect(ok).toBe(false);
+    expect(bot.dig).not.toHaveBeenCalled();
+    expect(bot.output).toContain('adjacent_lava');
+  });
 });

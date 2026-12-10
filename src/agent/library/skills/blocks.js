@@ -21,6 +21,21 @@ import {
 import { goToGoal, goToPosition } from './movement.js';
 import { equip } from './inventory.js';
 import { getBlockBlacklist, selectWithHysteresis } from '../../planner/adaptive_blacklist.js';
+import { checkSafeToBreak5Neighbor } from '../../navigation/baritone_safety.js';
+import { coalesceVeinOrder } from '../../planner/mining_helpers.js';
+
+// MemorySmith natural-terrain clearable whitelist: placeBlock will only auto-clear
+// natural terrain/foliage occupying target coordinates, refusing to smash player
+// structures (chests, furnaces, planks, bricks, glass, beds, doors, etc.).
+const NATURAL_TERRAIN_CLEARABLE = new Set([
+    'dirt', 'grass_block', 'coarse_dirt', 'podzol', 'mycelium', 'rooted_dirt', 'mud',
+    'sand', 'red_sand', 'gravel', 'clay', 'snow_block', 'snow',
+    'stone', 'cobblestone', 'deepslate', 'cobbled_deepslate', 'granite', 'diorite', 'andesite', 'tuff',
+    'netherrack', 'soul_sand', 'soul_soil', 'basalt', 'blackstone',
+    'short_grass', 'tall_grass', 'grass', 'fern', 'large_fern', 'dead_bush', 'vine', 'glow_lichen',
+    'dandelion', 'poppy', 'blue_orchid', 'allium', 'azure_bluet', 'oxeye_daisy', 'cornflower', 'lily_of_the_valley',
+    'oak_leaves', 'birch_leaves', 'spruce_leaves', 'jungle_leaves', 'acacia_leaves', 'dark_oak_leaves', 'mangrove_leaves', 'cherry_leaves',
+]);
 
 const blockPlaceDelay = settings.block_place_delay == null ? 0 : settings.block_place_delay;
 const useDelay = blockPlaceDelay > 0;
@@ -282,6 +297,13 @@ async function _impl_collectBlock(bot, blockType, num=1, exclude=null) {
             }
             break;
         }
+        // Phase 3 (#39): For ore veins, coalesce vertically stacked & face-adjacent
+        // blocks so connected ores mine in one pass (downgrading gravel-topped blocks).
+        const isOreSearch = blocktypes.some(bt => bt.endsWith('_ore') || bt === 'ancient_debris');
+        if (isOreSearch && blocks.length > 1) {
+            blocks = coalesceVeinOrder(bot, blocks, 8);
+        }
+
         // Phase 2 (#38): Apply AltoClef 2x distance hysteresis so we finish
         // the current target vein/tree unless a new candidate is >2x closer.
         const block = selectWithHysteresis(bot.entity?.position, blocks, prevTargetPos) || blocks[0];
@@ -452,30 +474,41 @@ async function _impl_breakBlockAt(bot, x, y, z) {
      * await skills.breakBlockAt(bot, position.x, position.y - 1, position.x);
      **/
     if (x == null || y == null || z == null) throw new Error('Invalid position to break block at.');
-    const breakZone = _isInAnyProtectedZone(bot, x, y, z);
+    // Phase 3 (#39): Floor coordinates before lookup/zone-check (fixes negative-coord off-by-1).
+    const bx = Math.floor(x);
+    const by = Math.floor(y);
+    const bz = Math.floor(z);
+    const breakZone = _isInAnyProtectedZone(bot, bx, by, bz);
     if (breakZone) {
         const label = breakZone.type === 'spawn' ? 'spawn' : `protected structure '${breakZone.name}'`;
         // L1.4-wire BT 2: allowlisted ops (e.g. tillAndSow) pass through.
         if (bot._allowProtectedZoneOps && PROTECTED_ZONE_ALLOWLIST.has(bot._allowProtectedZoneOps)) {
-            console.log(`[ProtectedZone] Bypassed break at (${x}, ${y}, ${z}) inside ${breakZone.radius}-block ${label} — allowlist: ${bot._allowProtectedZoneOps}`);
+            console.log(`[ProtectedZone] Bypassed break at (${bx}, ${by}, ${bz}) inside ${breakZone.radius}-block ${label} — allowlist: ${bot._allowProtectedZoneOps}`);
         } else {
-            console.log(`[ProtectedZone] Blocked break at (${x}, ${y}, ${z}) — inside ${breakZone.radius}-block ${label}`);
+            console.log(`[ProtectedZone] Blocked break at (${bx}, ${by}, ${bz}) — inside ${breakZone.radius}-block ${label}`);
             log(bot, `Cannot break blocks near ${label} (within ${breakZone.radius} blocks). Move further away first.`);
             return false;
         }
     }
-    let block = bot.blockAt(new Vec3(x, y, z));
+    let block = bot.blockAt(new Vec3(bx, by, bz));
     if (!block) {
-        console.log(`[Skills] breakBlockAt: chunk not loaded at (${x}, ${y}, ${z}), waiting...`);
+        console.log(`[Skills] breakBlockAt: chunk not loaded at (${bx}, ${by}, ${bz}), waiting...`);
         await bot.waitForChunksToLoad();
-        block = bot.blockAt(new Vec3(x, y, z));
+        block = bot.blockAt(new Vec3(bx, by, bz));
         if (!block) {
-            console.log(`[Skills] breakBlockAt: still null after chunk wait at (${x}, ${y}, ${z})`);
-            log(bot, `Block at x:${x.toFixed(1)}, y:${y.toFixed(1)}, z:${z.toFixed(1)} unavailable after waiting for chunks.`);
+            console.log(`[Skills] breakBlockAt: still null after chunk wait at (${bx}, ${by}, ${bz})`);
+            log(bot, `Block at x:${bx}, y:${by}, z:${bz} unavailable after waiting for chunks.`);
             return false;
         }
     }
     if (block.name !== 'air' && block.name !== 'water' && block.name !== 'lava') {
+        // Phase 3 (#39): Baritone 5-neighbor safety guard against opening lava/gravel pockets.
+        const safety = checkSafeToBreak5Neighbor(bot, block.position);
+        if (!safety.safe && block.name !== 'obsidian') {
+            console.warn(`[BaritoneSafety] Refusing to break ${block.name} at (${bx},${by},${bz}): ${safety.reason}`);
+            log(bot, `Unsafe to break ${block.name} at (${bx}, ${by}, ${bz}): ${safety.reason}.`);
+            return false;
+        }
         if (bot.modes.isOn('cheat')) {
             if (useDelay) { await new Promise(resolve => setTimeout(resolve, blockPlaceDelay)); }
             let msg = '/setblock ' + Math.floor(x) + ' ' + Math.floor(y) + ' ' + Math.floor(z) + ' air';
@@ -639,10 +672,16 @@ async function _impl_placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontC
         log(bot, `${blockType} already at ${targetBlock.position}.`);
         return false;
     }
-    const empty_blocks = ['air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
+    const empty_blocks = ['air', 'cave_air', 'void_air', 'water', 'lava', 'grass', 'short_grass', 'tall_grass', 'snow', 'dead_bush', 'fern'];
     if (!empty_blocks.includes(targetBlock.name)) {
+        // Phase 3 (#39) MemorySmith whitelist: only clear natural terrain blocks;
+        // never auto-smash player-built blocks (chests, furnaces, planks, bricks, etc.).
+        if (!NATURAL_TERRAIN_CLEARABLE.has(targetBlock.name)) {
+            log(bot, `Cannot place ${blockType} at ${targetBlock.position}: ${targetBlock.name} is in the way and not natural terrain.`);
+            return false;
+        }
         log(bot, `${targetBlock.name} in the way at ${targetBlock.position}.`);
-        const removed = await breakBlockAt(bot, x, y, z);
+        const removed = await breakBlockAt(bot, target_dest.x, target_dest.y, target_dest.z);
         if (!removed) {
             log(bot, `Cannot place ${blockType} at ${targetBlock.position}: block in the way.`);
             return false;
