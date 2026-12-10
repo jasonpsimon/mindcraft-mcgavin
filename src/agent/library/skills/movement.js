@@ -5,6 +5,7 @@ import Vec3 from 'vec3';
 import settings from "../../../../settings.js";
 import { wrapSkill } from '../../../observability/skill_lifecycle.js';
 import { log, createMovements, expandBlockFamily } from './_shared.js';
+import { isPathAheadSafe, isSafeToCancel } from '../../navigation/baritone_safety.js';
 import { autoBreakStuckPlant } from './blocks.js';
 import { attackEntity } from './combat.js';
 
@@ -55,13 +56,37 @@ export async function goToGoal(bot, goal) {
 
     const doorCheckInterval = startDoorInterval(bot);
 
+    // Phase 3 (#39) Baritone 5-step lookahead hazard watcher: if lava or fire
+    // flows into the next 5 path nodes while walking, abort immediately (unless
+    // airborne over a drop where cancelling would cause a fall).
+    let activePathNodes = null;
+    const onPathUpdate = (res) => {
+        if (Array.isArray(res?.path)) {
+            activePathNodes = res.path;
+        }
+    };
+    const lookaheadInterval = setInterval(() => {
+        if (!activePathNodes || activePathNodes.length === 0) return;
+        const check = isPathAheadSafe(bot, activePathNodes, 5);
+        if (!check.safe && isSafeToCancel(bot)) {
+            console.warn(`[BaritoneSafety] Aborting path: ${check.reason} at (${check.hazardPos?.x},${check.hazardPos?.y},${check.hazardPos?.z})`);
+            activePathNodes = null;
+            try { bot.pathfinder.stop(); } catch { /* ignore */ }
+        }
+    }, 400);
+    if (typeof bot.on === 'function') bot.on('path_update', onPathUpdate);
+
     bot.pathfinder.setMovements(final_movements);
     try {
         await bot.pathfinder.goto(goal);
         clearInterval(doorCheckInterval);
+        clearInterval(lookaheadInterval);
+        if (typeof bot.off === 'function') bot.off('path_update', onPathUpdate);
         return true;
     } catch (err) {
         clearInterval(doorCheckInterval);
+        clearInterval(lookaheadInterval);
+        if (typeof bot.off === 'function') bot.off('path_update', onPathUpdate);
         // Before giving up, try to auto-clear a plant-like obstacle and retry
         // ONCE. Handles common swamp/jungle stuck cases (mangrove propagule,
         // dense ferns, vines). autoBreakStuckPlant respects spawn protection.

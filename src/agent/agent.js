@@ -12,6 +12,7 @@ import { SelfPrompter } from './self_prompter.js';
 import { resolvePersistentRule } from './persistent_rules.js';
 import { ModeProfile, resolveConfiguredFromProfileJson, resolveAssistantUserFromProfileJson } from './mode_profile.js';
 import { hookInventoryFreshness } from './inventory_freshness.js';
+import { hookBlockTracker } from './block_tracker.js';
 import { ConfidenceEngine, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM } from '../memory/index.js';
 import { LongTermMemory } from '../memory/long_term_memory.js';
 import { seedMemory } from '../memory/seed_memory.js';
@@ -1298,6 +1299,16 @@ export class Agent {
         // Phase 2 (#38): Inventory freshness gate — mark inventory stale across
         // death/respawn so ModeProfile predicates never falsely advance on stale slots.
         hookInventoryFreshness(this.bot);
+
+        // Phase 3 (#39): Demand-driven spatial BlockTracker + auto-dismount guard
+        // (prevents accidental boat/minecart/horse mounts from stalling physicsTick).
+        hookBlockTracker(this.bot);
+        this.bot.on('mount', () => {
+            if (!this.bot._allowRiding) {
+                console.warn('[Agent] Unexpected mount detected — dismounting to prevent physicsTick stall');
+                try { this.bot.dismount(); } catch { /* ignore */ }
+            }
+        });
 
         this.bot.on('death', () => {
             this.actions.cancelResume();
