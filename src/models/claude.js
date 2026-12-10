@@ -55,7 +55,7 @@ export class Claude {
                     this.params.max_tokens = 4096;
                 }
             }
-            const claudeModel = this.model_name || "claude-sonnet-4-20250514";
+            const claudeModel = this.model_name || "claude-sonnet-4-6";
             const resp = await withLLMMetrics(
                 { label: 'Claude', model: claudeModel, extractUsage: _extractClaudeUsage },
                 () => this.anthropic.messages.create({

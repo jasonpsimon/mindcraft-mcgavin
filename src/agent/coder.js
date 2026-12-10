@@ -1,9 +1,13 @@
 import { writeFile, readFileSync, mkdirSync } from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { makeCompartment, lockdown } from './library/lockdown.js';
 import * as skills from './library/skills.js';
 import * as world from './library/world.js';
 import { Vec3 } from 'vec3';
 import {ESLint} from "eslint";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export class Coder {
     constructor(agent) {
@@ -18,14 +22,14 @@ export class Coder {
         // unwrapped LLM code; lint still runs if ESLint loads). Operator sees the
         // gap in the log and can restore the file without a restart-loop.
         try {
-            this.code_template = readFileSync('./bots/execTemplate.js', 'utf8');
+            this.code_template = readFileSync(path.join(__dirname, '../../bots/execTemplate.js'), 'utf8');
         } catch (e) {
-            console.warn('[Coder] ./bots/execTemplate.js load failed, using empty template:', e.message);
+            console.warn('[Coder] bots/execTemplate.js load failed, using empty template:', e.message);
         }
         try {
-            this.code_lint_template = readFileSync('./bots/lintTemplate.js', 'utf8');
+            this.code_lint_template = readFileSync(path.join(__dirname, '../../bots/lintTemplate.js'), 'utf8');
         } catch (e) {
-            console.warn('[Coder] ./bots/lintTemplate.js load failed, using empty template:', e.message);
+            console.warn('[Coder] bots/lintTemplate.js load failed, using empty template:', e.message);
         }
         mkdirSync('.' + this.fp, { recursive: true });
     }

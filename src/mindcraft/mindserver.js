@@ -64,6 +64,59 @@ export function createMindServer(host_public = false, port = 8080) {
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     app.use(express.static(path.join(__dirname, 'public')));
 
+    // Texture proxy (ported from upstream #654, hardened with strict itemName validation):
+    // resolve item/block textures via minecraft-assets with version fallback.
+    app.get('/assets/item/:agent/:name.png', async (req, res) => {
+        try {
+            const agentName = req.params.agent;
+            const itemName = String(req.params.name || '').toLowerCase();
+            if (!/^[a-z0-9_]+$/.test(itemName)) {
+                res.setHeader('Content-Type', 'image/svg+xml');
+                return res.status(400).send('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="100%" height="100%" fill="#444"/><text x="50%" y="55%" font-size="12" fill="#bbb" text-anchor="middle">?</text></svg>');
+            }
+            const conn = agent_connections[agentName];
+            const preferred = conn?.settings?.minecraft_version;
+            const candidates = [];
+            if (preferred && preferred !== 'auto') candidates.push(preferred);
+            candidates.push('1.21.8');
+
+            // Lazy import to avoid ESM/CJS conflicts and optional-dep crashes
+            const mod = await import('minecraft-assets');
+            const mcAssetsFactory = mod.default || mod;
+
+            for (const ver of candidates) {
+                try {
+                    const assets = mcAssetsFactory(ver);
+                    if (!assets) continue;
+                    const tex = assets.textureContent?.[itemName]?.texture;
+                    if (tex && tex.startsWith('data:image')) {
+                        const base64 = tex.split(',')[1];
+                        const img = globalThis.Buffer.from(base64, 'base64');
+                        res.setHeader('Content-Type', 'image/png');
+                        return res.end(img);
+                    }
+                    const base = assets.directory;
+                    if (base) {
+                        const fsMod = await import('fs');
+                        for (const sub of ['items', 'blocks']) {
+                            const p = path.join(base, sub, `${itemName}.png`);
+                            try {
+                                const buf = fsMod.readFileSync(p);
+                                res.setHeader('Content-Type', 'image/png');
+                                return res.end(buf);
+                            } catch { /* ignore */ }
+                        }
+                    }
+                } catch { /* ignore */ }
+            }
+            res.setHeader('Content-Type', 'image/svg+xml');
+            return res.status(404).send('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="100%" height="100%" fill="#444"/><text x="50%" y="55%" font-size="12" fill="#bbb" text-anchor="middle">?</text></svg>');
+        } catch {
+            res.setHeader('Content-Type', 'image/svg+xml');
+            return res.status(500).send('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="100%" height="100%" fill="#444"/><text x="50%" y="55%" font-size="12" fill="#bbb" text-anchor="middle">!</text></svg>');
+        }
+    });
+
     // Socket.io connection handling
     io.on('connection', (socket) => {
         let curAgentName = null;
