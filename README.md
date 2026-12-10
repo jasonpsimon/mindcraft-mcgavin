@@ -30,11 +30,11 @@ It is completely **engine-agnostic**: use `llama.cpp`, MLX, Ollama, vLLM, LM Stu
 | **Chat & Family UX** | Every chat message waits on LLM | Table-driven **`intent_router.js`**: instant (<50ms) zero-LLM family queries, system-noise filter, and **parallel "Act Now, Chat Warmly"** |
 | **Self-Prompting** | Free-text commands prone to hallucinations | Capability-gated **engine-agnostic `json_schema`** constrained decoding + truncated-JSON recovery + **`ReplanGovernor`** anti-stall backoff |
 | **Memory & Containers** | Basic conversation history | Multi-tier: episodic, long-term, procedural (`ConfidenceEngine`), seed, **persistent `ContainerMemory`**, and **POI + cubiomes-WASM Structure Oracle** |
-| **Mining & Pathfinding** | Basic Mineflayer pathfinder | **Baritone safety heuristics** (5-neighbor lava/gravel guard, 5-step lookahead, diagonal hazards), vein coalescing, Y-level branch mining, demand-driven **`BlockTracker`** |
+| **Mining & Pathfinding** | Stock `mineflayer-pathfinder` defaults | **Baritone safety heuristics** (5-neighbor lava/gravel guard, 5-step lookahead, diagonal hazards), vein coalescing, Y-level branch mining, demand-driven **`BlockTracker`** |
 | **Survival & Maintenance** | Reactive modes only | `PriorityArbiter` + cascading teardown, out-of-band **`emergencyStop`**, per-goal damage threshold, **HP-weighted food scorer**, zero-LLM **`hygiene_watchdog` / `auto_sleep` / `auto_maintenance`** |
 | **Protected Zones** | None | Unified spawn (250-block), village auto-detection, and manual `player_structures.json` protection + `NATURAL_TERRAIN_CLEARABLE` build guard |
 | **Inventory Mgmt** | Manual | 5-tier goal-aware auto-discard + AltoClef **`BehaviourStack`** scoped task protection + post-death **`InventoryFreshness`** gate |
-| **Observability & UI** | Minimal console logs | Structured JSONL telemetry (`StateTicker`, `DamageStream`, `LLM`, `MemoryRecall`, `Skill`, `Path`, `BootSnapshot`) + live dashboard activity status & item icons |
+| **Observability & UI** | Minimal console logs + single HTML page | Structured JSONL telemetry (`StateTicker`, `DamageStream`, `LLM`, `MemoryRecall`, `Skill`, `Path`, `BootSnapshot`) + **modern Vite + React + Tailwind Companion Control Center** & **Windows / macOS / Linux AppImage desktop app** |
 
 ---
 
@@ -129,13 +129,31 @@ Player Chat ──→ System Noise? ──yes──→ Drop (0 LLM)
   - [LM Studio](https://lmstudio.ai/)
   - Cloud APIs (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, etc.)
 
-### Quick Start
+### Desktop App (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`)
+
+Prefer a point-and-click app with zero JSON editing? **mindcraft-mcgavin** ships a cross-platform Electron desktop app featuring a 3-step Setup Wizard (local LLM auto-detection + Minecraft LAN world auto-discovery), OS Keychain API key storage, system tray background mode, and the shared Companion Control Center UI.
+
+- **Prebuilt Releases:** Download the latest Windows `.exe`, macOS `.dmg` (Apple Silicon + Intel), or Linux `.AppImage` from [GitHub Releases](https://github.com/jasonpsimon/mindcraft-mcgavin/releases) (or trigger the `Release Desktop Apps` GitHub Action anytime).
+- **Run or Build Locally from Source:**
+```bash
+npm install --omit=optional
+npm run ui:install && npm run ui:build
+npm run desktop:install
+npm run desktop:start         # launch Electron desktop app locally
+
+# Package native installers into dist/
+npm run desktop:build:linux   # Linux .AppImage
+npm run desktop:build:win     # Windows NSIS installer + portable .exe
+npm run desktop:build:mac     # macOS .dmg (arm64 + x64)
+```
+
+### Quick Start (CLI / Headless Server)
 
 ```bash
 git clone https://github.com/jasonpsimon/mindcraft-mcgavin.git
 cd mindcraft-mcgavin
 npm install
-npm test   # runs the Vitest suite (33 files, 200 tests)
+npm test   # runs the Vitest suite (37 files, 228 tests)
 ```
 
 Configure your bot profile (e.g., `McGavin.json`) using **any** engine:
