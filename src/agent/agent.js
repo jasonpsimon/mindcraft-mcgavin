@@ -9,6 +9,7 @@ import { ActionManager } from './action_manager.js';
 import { NPCContoller } from './npc/controller.js';
 import { MemoryBank } from './memory_bank.js';
 import { SelfPrompter } from './self_prompter.js';
+import { resolvePersistentRule } from './persistent_rules.js';
 import { ModeProfile, resolveConfiguredFromProfileJson, resolveAssistantUserFromProfileJson } from './mode_profile.js';
 import { ConfidenceEngine, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM } from '../memory/index.js';
 import { LongTermMemory } from '../memory/long_term_memory.js';
@@ -633,23 +634,13 @@ export class Agent {
                     // "add a rule..." / "whenever you see..." / "always collect..."
                     const ruleMatch = msg_lower.match(/(?:add (?:a )?rule|whenever you (?:see|find|notice)|always (?:collect|mine|pick up|grab))[:\s]+["']?(.+?)["']?\s*$/);
                     if (ruleMatch) {
-                        const ruleText = ruleMatch[1].trim();
-                        // Try to auto-detect the action from the description
-                        let action = '!nearbyBlocks';  // fallback
-                        if (ruleText.match(/(?:collect|mine|grab|pick up).*(?:diamond)/i))
-                            action = '!collectBlocks("diamond_ore", 3)';
-                        else if (ruleText.match(/(?:collect|mine|grab|pick up).*(?:iron)/i))
-                            action = '!collectBlocks("iron_ore", 5)';
-                        else if (ruleText.match(/(?:collect|mine|grab|pick up).*(?:coal)/i))
-                            action = '!collectBlocks("coal_ore", 5)';
-                        else if (ruleText.match(/(?:collect|mine|grab|pick up).*(?:ore)/i))
-                            action = '!collectBlocks("diamond_ore", 3)';
-                        else if (ruleText.match(/(?:clean|discard|clear).*(?:inventory)/i))
-                            action = '!autoDiscard(5)';
-
-                        const cmdStr = '!addRule("' + ruleText + '", "' + action + '")';
+                        const ruleText = ruleMatch[1].trim().replace(/"/g, "'");
+                        const { defaultAction } = resolvePersistentRule(ruleText);
+                        // !addRule takes 1 arg (ruleDescription); condition + action are
+                        // resolved from the shared RULE_PATTERNS registry.
+                        const cmdStr = '!addRule("' + ruleText + '")';
                         console.log('[NaturalLang] Rule detected: ' + cmdStr);
-                        this.routeResponse(username, 'Rule added: "' + ruleText + '" → ' + action);
+                        this.routeResponse(username, 'Rule added: "' + ruleText + '" → ' + defaultAction);
                         await this.history.add(username, translation);
                         let result = await executeCommand(this, cmdStr);
                         if (result) await this.history.add('system', result);
@@ -855,53 +846,13 @@ export class Agent {
             console.log('[GoalQueue] Restored ' + save_data.goal_queue.length + ' queued goals from memory');
         }
 
-        // Restore persistent rules (re-create condition functions from descriptions)
+        // Restore persistent rules using the shared RULE_PATTERNS registry so
+        // every pattern supported by !addRule (including BT-25 armor durability)
+        // survives restart without drift.
         if (save_data?.persistent_rules && save_data.persistent_rules.length > 0) {
             for (const rule of save_data.persistent_rules) {
-                const descLower = rule.description.toLowerCase();
-                let conditionFn;
-
-                if (descLower.includes('diamond ore') || descLower.includes('diamond_ore')) {
-                    conditionFn = (agent) => {
-                        try {
-                            const blocks = agent.bot.findBlocks({ matching: (block) =>
-                                block.name.includes('diamond_ore'), maxDistance: 16, count: 1 });
-                            return blocks.length > 0;
-                        } catch { return false; }
-                    };
-                } else if (descLower.includes('iron ore') || descLower.includes('iron_ore')) {
-                    conditionFn = (agent) => {
-                        try {
-                            const blocks = agent.bot.findBlocks({ matching: (block) =>
-                                block.name.includes('iron_ore'), maxDistance: 16, count: 1 });
-                            return blocks.length > 0;
-                        } catch { return false; }
-                    };
-                } else if (descLower.includes('inventory full') || descLower.includes('clean')) {
-                    conditionFn = (agent) => {
-                        try {
-                            const slots = agent.bot.inventory.slots;
-                            const usedSlots = slots.filter(s => s !== null).length;
-                            return usedSlots >= 33;
-                        } catch { return false; }
-                    };
-                } else if (descLower.includes('low health') || descLower.includes('heal')) {
-                    conditionFn = (agent) => {
-                        try { return agent.bot.health <= 8; } catch { return false; }
-                    };
-                } else if (descLower.includes('ore') && descLower.includes('collect')) {
-                    conditionFn = (agent) => {
-                        try {
-                            const blocks = agent.bot.findBlocks({ matching: (block) =>
-                                block.name.includes('_ore'), maxDistance: 16, count: 1 });
-                            return blocks.length > 0;
-                        } catch { return false; }
-                    };
-                } else {
-                    conditionFn = () => true;
-                }
-
-                this.self_prompter.addRule(rule.description, conditionFn, rule.action);
+                const { conditionFn, defaultAction } = resolvePersistentRule(rule.description);
+                this.self_prompter.addRule(rule.description, conditionFn, rule.action || defaultAction);
             }
             console.log('[PersistentRules] Restored ' + save_data.persistent_rules.length + ' rules from memory');
         }
@@ -1170,11 +1121,15 @@ export class Agent {
                     this.history.add('system', execute_res);
 
                     // --- Refresh nearby blocks after every action ---
-                    // Bot has likely moved, give LLM fresh surroundings
-                    try {
-                        const nbResult = getCommand('!nearbyBlocks').perform(this);
-                        if (nbResult) this.history.add('system', nbResult);
-                    } catch (e) { /* silent */ }
+                    // When ContextBuilder is active, fresh !nearbyBlocks is already injected
+                    // every turn at Priority 3.5 — skip pushing stale copies into history so
+                    // they don't bloat conversation budget or duplicate block listings.
+                    if (!settings.use_context_builder) {
+                        try {
+                            const nbResult = getCommand('!nearbyBlocks').perform(this);
+                            if (nbResult) this.history.add('system', nbResult);
+                        } catch (e) { /* silent */ }
+                    }
                     // --- End nearby blocks refresh ---
 
                     // --- Auto-Recovery Engine ---
