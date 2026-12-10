@@ -8,6 +8,7 @@ import {
     getFirstBlockAboveHead
 } from "./world.js";
 import convoManager from '../conversation.js';
+import { getEffectiveBiome } from '../../memory/compact_observations.js';
 
 /**
  * Get the full game state as a structured object.
@@ -180,7 +181,8 @@ function _emptyState(name) {
  */
 function _safeBiome(bot) {
     try {
-        return getBiomeName(bot) || 'unknown';
+        const surfaceBiome = getBiomeName(bot) || 'unknown';
+        return getEffectiveBiome(bot, surfaceBiome);
     } catch (e) {
         console.warn('[FullState] biome read failed, using default:', e.message);
         return 'unknown';
