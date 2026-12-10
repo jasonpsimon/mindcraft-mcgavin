@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="./WHITEBOARD.md"><b>Project Whiteboard</b></a> · <a href="./DESIGN_PHILOSOPHY.md"><b>Design Philosophy</b></a> · <a href="./CODE_RULES.md"><b>Code Rules</b></a>
+  <a href="https://github.com/jasonpsimon/mindcraft-mcgavin/releases/latest"><b>Download Desktop App</b></a> · <a href="./WHITEBOARD.md"><b>Project Whiteboard</b></a> · <a href="./docs/DESKTOP_ROADMAP.md"><b>Desktop Roadmap</b></a> · <a href="./DESIGN_PHILOSOPHY.md"><b>Design Philosophy</b></a> · <a href="./CODE_RULES.md"><b>Code Rules</b></a>
 </p>
 
 ---
@@ -133,7 +133,11 @@ Player Chat ──→ System Noise? ──yes──→ Drop (0 LLM)
 
 Prefer a point-and-click app with zero JSON editing? **mindcraft-mcgavin** ships a cross-platform Electron desktop app featuring a 3-step Setup Wizard (local LLM auto-detection + Minecraft LAN world auto-discovery), OS Keychain API key storage, system tray background mode, and the shared Companion Control Center UI.
 
-- **Prebuilt Releases:** Download the latest Windows `.exe`, macOS `.dmg` (Apple Silicon + Intel), or Linux `.AppImage` from [GitHub Releases](https://github.com/jasonpsimon/mindcraft-mcgavin/releases) (or trigger the `Release Desktop Apps` GitHub Action anytime).
+- **Prebuilt Releases ([Latest Release](https://github.com/jasonpsimon/mindcraft-mcgavin/releases/latest)):**
+  - **Windows:** `...-win-x64-setup.exe` (installer) or `...-win-x64-portable.exe` (portable)
+  - **macOS:** `...-mac-arm64.dmg` (Apple Silicon M1–M4) or `...-mac-x64.dmg` (Intel)
+  - **Linux:** `...-linux-x86_64.AppImage` (`chmod +x` and run)
+  - *(Unsigned builds: on first run, Windows SmartScreen → **More info → Run anyway**; macOS Gatekeeper → **Right-click → Open** or allow in Privacy & Security.)*
 - **Run or Build Locally from Source:**
 ```bash
 npm install --omit=optional
