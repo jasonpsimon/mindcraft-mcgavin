@@ -22,8 +22,8 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install core dependencies (skip optional native vision addons)
-        run: npm install --omit=optional
+      - name: Install dependencies for test suite
+        run: npm install
 
       - name: Run Vitest test suite
         run: npm test
