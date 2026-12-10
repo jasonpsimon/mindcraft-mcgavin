@@ -64,6 +64,33 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #39. Phase 3 — Baritone Safety Heuristics, Smart Vein/Branch Mining & Demand-Driven BlockTracker
+
+**Status:** 🚢 shipped awaiting live verification — ports Baritone's core underground survival & mining heuristics, replaces repetitive wide `findBlocks` scans with an incremental spatial `BlockTracker`, and hardens block breaking/placement and unexpected mounts.
+
+**What shipped.**
+1. **Baritone Safety Heuristics (`src/agent/navigation/baritone_safety.js`, `src/agent/library/skills/_shared.js`, `src/agent/library/skills/movement.js`):**
+   - `checkSafeToBreak5Neighbor` / `isSafeToBreak5Neighbor`: checks `+Y, +X, -X, +Z, -Z` for lava/fluid pockets, falling ceiling blocks (`sand`/`gravel`/`dripstone`/`concrete_powder`), and unsupported horizontal falling blocks; wrapped directly into `createMovements(bot).safeToBreak` and `breakBlockAt` so every pathfinder & digging callsite inherits it automatically.
+   - `hasDiagonalHazard`: rejects diagonal moves with lava/magma/fire/cactus/berry-bush on either corner block.
+   - `isPathAheadSafe` (5-step lookahead) + `isSafeToCancel`: live lookahead watcher in `goToGoal` aborts immediately if lava/fire enters the next 5 path nodes while refusing to cancel mid-air over >2-block drops.
+   - `scoreStandingPosition` & `findBestInteractPosition`: `StandingPositionCosts` (+30 on top of target, +10 underneath, +25 unsafe footing).
+   - `computeHostileAvoidancePenalty`: 1.5× spherical hostile avoidance ignoring neutral daytime spiders and non-aggro zombified piglins.
+2. **Smart Vein Coalescing & Y-Level Branch Mining (`src/agent/planner/mining_helpers.js`, `src/agent/library/skills/blocks.js`):**
+   - `ORE_OPTIMAL_Y` lookup table (`diamond -59`, `iron 16`, `gold -16`, `lapis 0`, `ancient_debris 15`, etc.).
+   - `coalesceVeinOrder`: groups vertically stacked (`+Y`/`-Y`) and face-adjacent connected ore blocks in `collectBlock` so veins mine in one pass while downgrading gravel-topped blocks to last.
+   - `planBranchStep`: anchors `branchPoint` and steps outward toward the ore's optimal Y-level while steering around lava via `isSafeToBreak5Neighbor`.
+3. **Demand-Driven `BlockTracker` (`src/agent/block_tracker.js`, `src/agent/library/world.js`, `src/agent/agent.js`):**
+   - Ref-counted, per-dimension spatial block cache capped at 100 positions/type, updated incrementally via `blockUpdate`, lazily validated/evicted on `getNearest()`.
+   - Hooked in `agent.js` (`startEvents`) for high-value workstations/chests/ores and integrated as a fast path in `world.getNearestBlock()`.
+4. **Build/Break & Mount Hardening (`src/agent/library/skills/blocks.js`, `src/agent/agent.js`):**
+   - `breakBlockAt`: floors coordinates with `Math.floor()` (fixes negative-coordinate off-by-1).
+   - `placeBlock`: `NATURAL_TERRAIN_CLEARABLE` whitelist prevents auto-breaking player-placed structures (chests, furnaces, planks, bricks, glass, beds, doors) when a target block is occupied.
+   - `agent.js`: `bot.on('mount')` auto-dismount guard (unless `bot._allowRiding`) prevents accidental boat/minecart/horse mounts from stalling Mineflayer `physicsTick`.
+
+**Verification:** `node --check` clean on all 8 modified/created source files; Vitest **26/26 test files, 181/181 tests passing**.
+
+---
+
 ### #38. Phase 2 — Replan Governor, Freshness Gate, Dual-Axis Anti-Stuck & ConfidenceEngine Tuning
 
 **Status:** 🚢 shipped awaiting live verification — eliminates silent self-prompt spin loops, false goal completions on stale pre-death inventory slots, target thrashing across ravines/trees, false unstuck triggers during eating/flickering digs, and the mathematically unreachable `ConfidenceEngine` bypass threshold.
