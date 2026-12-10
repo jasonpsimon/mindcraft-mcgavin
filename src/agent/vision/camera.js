@@ -76,14 +76,7 @@ export class Camera extends EventEmitter {
     }
 
     async _ensureScreenshotDirectory() {
-        let stats;
-        try {
-            stats = await fs.stat(this.fp);
-        } catch (e) {
-            if (!stats?.isDirectory()) {
-                await fs.mkdir(this.fp);
-            }
-        }
+        await fs.mkdir(this.fp, { recursive: true });
     }
 }
   
