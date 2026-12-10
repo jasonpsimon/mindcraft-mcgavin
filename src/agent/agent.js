@@ -13,6 +13,8 @@ import { resolvePersistentRule } from './persistent_rules.js';
 import { ModeProfile, resolveConfiguredFromProfileJson, resolveAssistantUserFromProfileJson } from './mode_profile.js';
 import { hookInventoryFreshness } from './inventory_freshness.js';
 import { hookBlockTracker } from './block_tracker.js';
+import { shouldInterruptOnDamage } from './survival/priority_arbiter.js';
+import { getAutoEatBannedFood } from './survival/food_scorer.js';
 import { ConfidenceEngine, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM } from '../memory/index.js';
 import { LongTermMemory } from '../memory/long_term_memory.js';
 import { seedMemory } from '../memory/seed_memory.js';
@@ -833,7 +835,7 @@ export class Agent {
         this.bot.autoEat.options = {
             priority: 'foodPoints',
             startAt: 19,
-            bannedFood: ["rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "chicken"]
+            bannedFood: getAutoEatBannedFood(this.bot.health ?? 20, this.bot.food ?? 20),
         };
 
         if (save_data?.self_prompt) {
@@ -1275,13 +1277,41 @@ export class Agent {
         if (!this.damage_stream) {
             this.damage_stream = new DamageStream(this);
         }
+        let damageBurstHp = 0;
+        let damageBurstWindowStart = 0;
         this.bot.on('health', () => {
+            const now = Date.now();
+            // Phase 4 (#40): Adapt autoEat priority (saturation when HP < 8) and bannedFood dynamically.
+            if (this.bot.autoEat?.options) {
+                const hp = typeof this.bot.health === 'number' ? this.bot.health : 20;
+                const food = typeof this.bot.food === 'number' ? this.bot.food : 20;
+                this.bot.autoEat.options.priority = hp < 8 ? 'saturation' : 'foodPoints';
+                this.bot.autoEat.options.bannedFood = getAutoEatBannedFood(hp, food);
+            }
+
             if (this.bot.health < prev_health) {
-                this.bot.lastDamageTime = Date.now();
-                this.bot.lastDamageTaken = prev_health - this.bot.health;
+                const dmg = prev_health - this.bot.health;
+                this.bot.lastDamageTime = now;
+                this.bot.lastDamageTaken = dmg;
                 // BT-2: emit structured damage record. Safe to call on
                 // every decrease; the stream no-ops on non-decreases.
                 this.damage_stream?.recordDamage(prev_health, this.bot.health);
+
+                // Phase 4 (#40): Per-goal DamageInterruptThresholdHp (default 6 HP;
+                // 0/disabled for intentional combat goals). Out-of-band emergencyStop
+                // halts non-combat digging/building immediately when taking heavy damage.
+                if (now - damageBurstWindowStart > 3000) {
+                    damageBurstWindowStart = now;
+                    damageBurstHp = dmg;
+                } else {
+                    damageBurstHp += dmg;
+                }
+                const currentGoal = this.self_prompter?.isStopped?.() ? null : this.self_prompter?.prompt;
+                if (!this.isIdle() && shouldInterruptOnDamage(damageBurstHp, currentGoal)) {
+                    console.warn(`[Survival] Heavy damage burst (${damageBurstHp.toFixed(1)} HP) during non-combat goal — firing out-of-band emergencyStop`);
+                    damageBurstHp = 0;
+                    this.actions.emergencyStop('damage_threshold');
+                }
             }
             prev_health = this.bot.health;
         });
