@@ -1,0 +1,112 @@
+name: Release Desktop Apps (Windows, macOS, Linux AppImage)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Run Vitest Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install core dependencies (skip optional native vision addons)
+        run: npm install --omit=optional
+
+      - name: Run Vitest test suite
+        run: npm test
+
+  build:
+    name: Build ${{ matrix.label }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux AppImage
+            os: ubuntu-latest
+            build_script: desktop:build:linux
+            artifact_name: mindcraft-mcgavin-linux
+            artifact_glob: dist/*.AppImage
+          - label: Windows Installer & Portable
+            os: windows-latest
+            build_script: desktop:build:win
+            artifact_name: mindcraft-mcgavin-win
+            artifact_glob: dist/*.exe
+          - label: macOS DMG (arm64 + x64)
+            os: macos-latest
+            build_script: desktop:build:mac
+            artifact_name: mindcraft-mcgavin-mac
+            artifact_glob: dist/*.dmg
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install core runtime dependencies (omit optional C++ addons)
+        run: npm install --omit=optional
+
+      - name: Build shared Vite + React UI
+        run: |
+          npm run ui:install
+          npm run ui:build
+
+      - name: Install Electron & electron-builder
+        run: npm run desktop:install
+
+      - name: Package desktop app (${{ matrix.label }})
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ secrets.CSC_LINK != '' }}
+        run: npm run ${{ matrix.build_script }}
+
+      - name: Upload built installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_glob }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all OS installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: List release artifacts
+        run: ls -lh release-artifacts/
+
+      - name: Attach installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.AppImage
+            release-artifacts/*.exe
+            release-artifacts/*.dmg
