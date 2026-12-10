@@ -1,126 +1,133 @@
 <h1 align="center">mindcraft-mcgavin</h1>
 
-<p align="center"><b>A heavily modified <a href="https://github.com/mindcraft-bots/mindcraft">Mindcraft</a> fork optimized for local LLM inference and autonomous survival gameplay. No more expensive cloud LLMs or large heavy local LLMs that need god-tier hardware. This is designed to run on small, local LLMs and inexpensive hardware.</b></p>
+<p align="center"><b>A heavily modified <a href="https://github.com/mindcraft-bots/mindcraft">Mindcraft</a> fork engineered to lean on deterministic code first and LLMs second — fast, engine-agnostic, and built to run smoothly on small local models and modest hardware.</b></p>
 
 <p align="center">
-  Designed to run (and is currently running) on a 16GB M1 Mac Mini. Built for small context windows (gemma-4-e4b-it / LM Studio) with custom memory sub-systems to help take the weight off of the LLMs (think: "save tokens" and "quicker responses"), intelligent command routing, and a multi-goal autonomy engine.
+  Designed to run on everyday hardware (like a 16GB M1 Mac Mini) with <b>any</b> inference backend — <code>llama.cpp</code> (<code>llama-server</code>), <code>mlx_lm.server</code>, Ollama, vLLM, SGLang, LM Studio, or cloud APIs. Combines zero-LLM deterministic tech-tree execution, Baritone-inspired mining safety, AltoClef-style survival &amp; container memory, instant kid-friendly chat routing, and KV-cache-friendly prompt assembly.
 </p>
 
 <p align="center">
-  <a href="./WHITEBOARD.md"><b>Project Whiteboard</b></a> — current status, active work, roadmap, and recent history
+  <a href="./WHITEBOARD.md"><b>Project Whiteboard</b></a> · <a href="./DESIGN_PHILOSOPHY.md"><b>Design Philosophy</b></a> · <a href="./CODE_RULES.md"><b>Code Rules</b></a>
 </p>
 
 ---
 
 ## What Is This?
 
-**mindcraft-mcgavin** started as a fork of [mindcraft](https://github.com/mindcraft-bots/mindcraft) and has diverged significantly. The upstream project is designed for cloud LLMs with large context windows. This fork is engineered to run well on **local models with limited context** (≤8K tokens), while adding systems that make the bot genuinely autonomous — not just reactive.
+**mindcraft-mcgavin** started as a fork of [mindcraft](https://github.com/mindcraft-bots/mindcraft) and has evolved into a code-first autonomous Minecraft companion. Where upstream Mindcraft relies heavily on large cloud LLMs (32K+ context) to reason through every mechanical step, **mindcraft-mcgavin** offloads deterministic Minecraft logic (tool progression, crafting/smelting trees, container lookup, mining safety, survival reflexes, and common player queries) into fast, tested JavaScript — reserving the LLM for social conversation, creativity, and genuinely open-ended goals.
 
-The bot (`McGavin`) runs on a home server against a local Minecraft world, powered by **gemma-4-e4b-it** served via **LM Studio** on a M1 Mac Mini with only 16GB of RAM. It is currently utilizing 80% of the 16GB of RAM.
+It is completely **engine-agnostic**: use `llama.cpp`, MLX, Ollama, vLLM, LM Studio, or cloud providers interchangeably via a unified OpenAI-compatible adapter.
+
+---
 
 ## Key Differences from Upstream
 
 | Area | Upstream Mindcraft | mindcraft-mcgavin |
 |---|---|---|
-| **LLM Target** | Cloud APIs (GPT-4, Claude, Gemini) | Local models via LM Studio/Ollama |
-| **Context Budget** | Large (32K+ tokens) | Tight (~6.9K tokens) |
-| **Prompt Assembly** | Template-based (`$STATS` placeholders) | Token-budgeted `ContextBuilder` with priority sections |
-| **Memory** | Basic conversation history | Multi-tier: episodic, long-term, procedural, seed, confidence engine |
-| **Goal System** | Single goal | Goal queue with auto-advance, persistent rules, compound goals |
-| **Player Interaction** | LLM interprets all chat | Direct command passthrough + natural language detection |
-| **Block Awareness** | `$STATS` placeholder injection | Full `!nearbyBlocks` (16-block radius) injected every prompt |
-| **Ore Handling** | Basic block names | Bidirectional variant mapping (regular ↔ deepslate ↔ nether) |
-| **Command Routing** | All through LLM | Confidence engine caches patterns; direct commands bypass LLM entirely |
-| **Error Recovery** | LLM must interpret failures | Auto-recovery engine resolves common failures (wrong tool, full inventory, missing crafting table) without LLM involvement |
-| **Inventory Mgmt** | Manual | Goal-aware auto-discard with tiered item scoring, cooldown protection |
+| **LLM Backend** | Cloud APIs or per-vendor adapters | **Engine-agnostic** (`OpenAICompatible` for `llama.cpp`, MLX, Ollama `/v1`, vLLM, SGLang, LM Studio, plus cloud APIs) |
+| **Context & Caching** | Template-based (`$STATS`), repeated history | Token-budgeted `ContextBuilder` with **static KV-cacheable prefix**, single-send turns, and **1 shared query embedding/turn** |
+| **Tech-Tree Progression** | Multi-turn LLM guessing | **Zero-LLM deterministic `obtainItem`** waterfall (`inventory → ground drops → chests → craft/smelt/mine/hunt`) wired into `ModeProfile` `SEED_LADDER` |
+| **Chat & Family UX** | Every chat message waits on LLM | Table-driven **`intent_router.js`**: instant (<50ms) zero-LLM family queries, system-noise filter, and **parallel "Act Now, Chat Warmly"** |
+| **Self-Prompting** | Free-text commands prone to hallucinations | Capability-gated **engine-agnostic `json_schema`** constrained decoding + truncated-JSON recovery + **`ReplanGovernor`** anti-stall backoff |
+| **Memory & Containers** | Basic conversation history | Multi-tier: episodic, long-term, procedural (`ConfidenceEngine`), seed, **persistent `ContainerMemory`**, and **POI + cubiomes-WASM Structure Oracle** |
+| **Mining & Pathfinding** | Basic Mineflayer pathfinder | **Baritone safety heuristics** (5-neighbor lava/gravel guard, 5-step lookahead, diagonal hazards), vein coalescing, Y-level branch mining, demand-driven **`BlockTracker`** |
+| **Survival & Maintenance** | Reactive modes only | `PriorityArbiter` + cascading teardown, out-of-band **`emergencyStop`**, per-goal damage threshold, **HP-weighted food scorer**, zero-LLM **`hygiene_watchdog` / `auto_sleep` / `auto_maintenance`** |
+| **Protected Zones** | None | Unified spawn (250-block), village auto-detection, and manual `player_structures.json` protection + `NATURAL_TERRAIN_CLEARABLE` build guard |
+| **Inventory Mgmt** | Manual | 5-tier goal-aware auto-discard + AltoClef **`BehaviourStack`** scoped task protection + post-death **`InventoryFreshness`** gate |
+| **Observability & UI** | Minimal console logs | Structured JSONL telemetry (`StateTicker`, `DamageStream`, `LLM`, `MemoryRecall`, `Skill`, `Path`, `BootSnapshot`) + live dashboard activity status & item icons |
 
-## Custom Systems
+---
 
-### ContextBuilder (Token-Budgeted Prompts)
-Every prompt is assembled within a strict character budget. Sections are prioritized: conversation history → command docs → memory → examples → nearby blocks. The builder tracks and logs token usage per section so you can tune the balance.
+## Core Systems
 
-### Confidence Engine
-Caches successful command patterns and replays them for high-confidence matches (≥0.98 threshold). Context key hashes the current goal, trigger, biome, time, health, and hunger. Context-dependent commands (mining, pathfinding, combat) are on a `neverBypass` list so they always go through the LLM.
+### Engine-Agnostic Inference & Constrained Self-Prompting
+- **`OpenAICompatible` adapter (`src/models/openai_compatible.js`)** — first-class support for any `/v1/chat/completions` + `/v1/embeddings` server (`openai-compatible/`, `llamacpp/`, `llama-server/`, `mlx/`, `local-openai/`, plus `lmstudio/` and `vllm/` presets and automatic routing when a profile sets `url`).
+- **Capability-gated `json_schema` self-prompting** — on unattended `Priority.SELF` ticks, constrains output to `{ "cmd": "<valid !command>", "args": [...] }` with a low token cap and truncated-JSON recovery parser. Automatically fails fast and falls back to unconstrained text on engines without grammar/JSON-schema support.
+- **`GenerationLock`** — priority-aware mutex (`PLAYER` > `SELF` > `MEMORY`) preventing concurrent generations from saturating local inference servers.
 
-### Multi-Tier Memory
-- **Episodic Memory** — recent events stored in Vectra for similarity search
-- **Long-Term Memory** — persistent facts and learned behaviors
-- **Procedural Memory** — command usage patterns
-- **Seed Memory** — bootstrapped knowledge for new sessions
-- **Summarized Memory** — compressed conversation history (500 char limit)
+### Deterministic Resource Planner (`obtainItem` + `BehaviourStack` + `ContainerMemory`)
+- **5-stage `obtainItem` waterfall** — resolves `wood → stone → iron → shield → diamond` (and any vanilla recipe via `minecraft-data`) with **zero LLM calls**:
+  1. Inventory check (all slots including armor & offhand)
+  2. Nearby ground drop pickup
+  3. Known **`ContainerMemory`** withdrawal (`bots/<name>/containers.json`, with lazy broken-chest eviction)
+  4. Recursive prerequisite resolution (crafting table first, 2-pass shared-ingredient top-up, pickaxe tier progression, furnace + overshoot-minimizing fuel)
+  5. Hardened craft / smelt / mine / hunt execution (Voyager exact shortfall feedback + timeout-safe placement confirmation + guaranteed furnace/chest window cleanup)
+- **`BehaviourStack`** — AltoClef-style scoped protection frames ensure active crafting/smelting prerequisites are never discarded as junk mid-task.
+- **Mode Profiles (`!botMode`)** — supports `survivor`, `assistant-server`, `assistant-user <name>`, and `auto` (flips to assistant on player chat/join and drops back to survivor after 30 minutes of inactivity). Structured `SEED_LADDER` items execute via `obtainItem` deterministically, escalating to the LLM only after 2 dead-ends or for free-form manual `!goal` requests.
 
-### Goal Queue & Persistent Rules
-- **Goal queue** — stack multiple sequential goals; `!endGoal` auto-advances to the next. Goal names are surfaced in the LLM system prompt so the bot knows its full roadmap
-- **Persistent rules** — background checks that run between every self-prompt iteration (e.g., "collect any visible diamond ore"). Smart condition detection parses rule descriptions into actual game-state checks. Rules and goals persist across restarts via `memory.json`.
+### Kid-Friendly Instant Chat (`intent_router.js`)
+- **System-noise filter** — drops `[Server]`/`[Console]`/join/leave/advancement/death broadcasts before they waste LLM cycles.
+- **Zero-LLM instant family queries (<50ms):**
+  - *"Where are you?"* → coordinates, dimension, and distance to player
+  - *"What are you doing?"* → mode profile, active goal, and current action
+  - *"How's your health?"* → HP and hunger readout
+  - *"Do you have iron / food / wood?"* → live inventory count
+  - *"Find a village / mansion / outpost / ancient city"* → client-side cubiomes-WASM **Structure Oracle** (`!findStructure`)
+  - *"Remember that our base is at ..."* → persists directly to `long_term_memory`
+- **Parallel "Act Now, Chat Warmly"** — compound help calls (*"Come help me!"*) dispatch `!goToPlayer` immediately while letting the LLM reply warmly in parallel.
 
-### Player Interaction
-- **Direct command passthrough** — `!commands` from player chat execute immediately without LLM interpretation
-- **Natural language detection** — "add goal Mine 64 diamonds" or "add rule collect visible ore" parsed via regex
-- **Player message queue** — messages that arrive during LLM generation are queued and drained after completion
-- **Urgent command detection** — "stop", "follow me", "come here" are caught before the queue
+### Anti-Stuck, Replan Governor & Freshness Gate
+- **`ReplanGovernor`** — parameter-stripped action fingerprinting + 2-step oscillation detection, cycle-settled progress gating (never fooled by query-only commands), graduated `[5s, 10s, 20s, 30s]` backoff, corrective replan hints, and per-tool concurrency caps.
+- **`InventoryFreshness` gate** — marks inventory stale on `death`, `respawn`, and goal advances until server slot sync completes so `ModeProfile` never falsely advances on pre-death slots.
+- **Dual-axis `unstuck` + `AdaptiveBlockBlacklist` + 2× target hysteresis** — pauses stuck timers while eating/drinking, requires real block-break progress (block turning to air), auto-unblacklists blocks when moving closer or upgrading pickaxes, and stops cross-ravine target oscillation.
 
-### GenerationLock (Concurrency Control)
-A priority-aware mutex that serializes all LLM calls through a single lock, preventing concurrent requests from overwhelming the single-threaded LM Studio backend.
+### Baritone-Inspired Underground Safety & Mining
+- **5-neighbor `avoidBreaking`** (`+Y, +X, -X, +Z, -Z`) — refuses to break blocks adjacent to lava/water pockets, ceiling sand/gravel/dripstone, or unsupported horizontal falling blocks; applied automatically across `createMovements` and `breakBlockAt`.
+- **Diagonal corner hazards + 5-step path lookahead + `isSafeToCancel`** — aborts paths immediately if lava flows ahead, without canceling mid-air over drops.
+- **Smart vein coalescing & Y-level branch mining** — mines stacked/adjacent ores together in one pass (downgrading gravel-topped blocks), navigates optimal ore Y-levels (`diamond -59`, `iron 16`, `ancient_debris 15`), and uses a demand-driven incremental **`BlockTracker`** instead of repeated wide chunk scans.
+- **Build & mount safety** — `placeBlock` only auto-clears natural terrain (`NATURAL_TERRAIN_CLEARABLE`), never smashing player-placed chests/furnaces/walls; unexpected mounts auto-dismount to prevent `physicsTick` stalls.
 
-- **Three priority tiers** — `PLAYER` (highest) → `SELF` (self-prompt cycles) → `MEMORY` (summarization). When multiple callers are waiting, the highest-priority one runs next.
-- **Eliminates response discards** — the old `most_recent_msg_time` race condition is fully removed. No more wasted LLM cycles from overlapping generations.
-- **Deferred memory summarization** — `promptMemSaving` runs at `MEMORY` priority in the background, so it never competes with active player chat or self-prompt generation.
-- **Error-safe** — the lock releases in a `finally` block, so a failed generation never deadlocks the bot.
+### Clean Survival Preemption & Zero-LLM Maintenance
+- **`PriorityArbiter` + cascading `onExit` teardown + out-of-band `emergencyStop`** — halts movement, digging, and queued actions immediately on heavy non-combat damage bursts (6 HP default; disabled for intentional combat goals).
+- **HP-weighted food scorer** — 8× saturation weight when `health < 8` (prioritizing fast regen foods and saving golden apples for real emergencies).
+- **Zero-LLM idle maintenance modes** — `hygiene_watchdog` (releases stuck sneak/windows/cursor items + auto-equips better armor), `auto_sleep` (safe `3×2×1` bed placement outside protected zones + dawn reclaim), and `auto_maintenance` (crafts sticks/torches and smelts ore/meat near furnaces).
 
-### Auto-Recovery Engine (GOAP-Inspired)
-The auto-recovery engine intercepts failed commands and resolves common failure chains automatically — no LLM round-trip required. Inspired by Goal-Oriented Action Planning (GOAP), it recursively resolves prerequisites up to 8 levels deep.
+### Multi-Tier Memory & KV-Cached Prompts
+- **`ContextBuilder`** — static KV-cacheable system prompt prefix + dynamic turn message, single shared query embedding reused across episodic memory, long-term memory, and command filtering, plus compact `"underground"` biome override.
+- **`ConfidenceEngine` + `ProceduralMemory`** — caches reliable command patterns (`≥ 0.78` Wilson lower bound) with queue-depth and volatile biome/time stripped from active goal keys.
 
-- **Pattern matching** — 7 built-in failure patterns (inventory full, wrong tool, missing crafting table, missing furnace, bedrock hit, pathfinding timeout, block not found) with runtime-extensible registry
-- **Recursive dependency resolution** — "need pickaxe" → "need crafting table" → "need planks" → "collect logs" → resolved
-- **Tool tier awareness** — queries both a hardcoded fast-path map and minecraft-data `harvestTools` dynamically to determine minimum tool tier. Distinguishes pickaxe vs axe operations
-- **Inventory-aware** — checks empty slots before crafting, pre-validates discard suggestions, respects the 60-second discard cooldown
-- **Snapshot caching** — single inventory enumeration per recovery pass, invalidated after mutations (craft, collect, discard)
-- **Repeated failure detection** — gives up after 3 identical failures within 60 seconds, advising the LLM to try a different approach
-- **Clean retry** — extracts the parsed command (e.g., `!collectBlocks("oak_log", 4)`) for retry instead of re-sending the full LLM response
-
-### Inventory Management
-- **Goal-aware auto-discard** — 5-tier item scoring system that protects goal-relevant items (diamond ore when goal is "craft diamond tools") and always keeps essential items (tools, food, crafting tables)
-- **Discard cooldown** — 60-second cooldown prevents the bot from picking up items it just threw away
-- **Pre-flight checks** — before crafting or recovery actions, the engine validates whether inventory can be cleared and bails early if not
-
-### Mining & Pathfinding
-- **Ore variant mapping** — searching for "diamond_ore" also finds `deepslate_diamond_ore`; searching for "gold" also finds `nether_gold_ore`. Bidirectional.
-- **`!digDown`** — safe staircase descent with lava/water/void detection
-- **`!digUp`** — safe staircase ascent with floor placement, bedrock/surface detection
-- **Tuned pathfinding** — `thinkTimeout: 10s`, `tickTimeout: 80ms`, `pathfind_timeout: 4s` for underground navigation
+---
 
 ## Architecture
 
 ```
-Player Chat ──→ Direct Command?  ──yes──→ Execute immediately
+Player Chat ──→ System Noise? ──yes──→ Drop (0 LLM)
                     │ no
                     ▼
-              Natural Language? ──yes──→ Parse goal/rule, execute
-                    │ no
+           IntentRouter (table) ──instant──→ Answer / !findStructure / Remember (0 LLM)
+                    │              └─parallel─→ Dispatch !goToPlayer + fall through to LLM
                     ▼
-              Confidence Engine ──high──→ Replay cached command
+           ModeProfile (survivor) ──structured SEED_LADDER──→ obtainItem() (0 LLM)
+                    │                                          (BehaviourStack + ContainerMemory)
+                    ▼ (manual !goal / escalation / open chat)
+           ConfidenceEngine ──HIGH (≥0.78)──→ Replay cached command (0 LLM)
                     │ miss
                     ▼
-            ┌─ GenerationLock ─┐
-            │  PLAYER > SELF   │
-            │    > MEMORY      │
-            └───────┬──────────┘
+         ┌─── GenerationLock ───┐
+         │ PLAYER > SELF > MEM  │
+         └──────────┬───────────┘
                     ▼
-              ContextBuilder ──→ LLM (Gemma 4 E4B IT) ──→ Parse & Execute
-                    ▲                                          │
-                    │                                     Command fails?
-         ┌─────────┴─────────┐                                 │
-    NearbyBlocks     Memory (episodic/LT/procedural)           ▼
-    (16-block radius)                                 Auto-Recovery Engine
-                                                      (resolve → retry)
+       KV-Cached ContextBuilder ──→ Any OpenAI-Compatible / Cloud LLM ──→ Parse & Execute
+         ▲   (1 shared embed)        (optional json_schema on SELF)            │
+         │                                                                Stall / Fail?
+   BlockTracker + ContainerMemory                                              ▼
+   + POI / Structure Oracle                                     ReplanGovernor + AutoRecovery
 ```
+
+---
 
 ## Setup
 
 ### Requirements
-- Node.js v18 or v20
-- Minecraft Java Edition (up to v1.21.6)
-- A local LLM server ([LM Studio](https://lmstudio.ai/), [Ollama](https://ollama.com/), or any OpenAI-compatible API)
+- Node.js v18, v20, or v22
+- Minecraft Java Edition (tested up to v1.21.4+ / ViaBackwards)
+- Any local or cloud LLM server:
+  - [`llama.cpp` (`llama-server`)](https://github.com/ggml-org/llama.cpp)
+  - [`mlx-lm` (`mlx_lm.server`)](https://github.com/ml-explore/mlx-lm)
+  - [Ollama](https://ollama.com/)
+  - [vLLM](https://github.com/vllm-project/vllm) / [SGLang](https://github.com/sgl-project/sglang)
+  - [LM Studio](https://lmstudio.ai/)
+  - Cloud APIs (OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, etc.)
 
 ### Quick Start
 
@@ -128,32 +135,43 @@ Player Chat ──→ Direct Command?  ──yes──→ Execute immediately
 git clone https://github.com/jasonpsimon/mindcraft-mcgavin.git
 cd mindcraft-mcgavin
 npm install
+npm test   # runs the Vitest suite (33 files, 200 tests)
 ```
 
-Configure your bot profile (e.g., `McGavin.json`):
+Configure your bot profile (e.g., `McGavin.json`) using **any** engine:
+
+**Example 1 — Engine-agnostic local server (`llama-server`, `mlx_lm.server`, Ollama `/v1`, vLLM, etc.):**
 ```json
 {
-    "name": "YourBotName",
-    "model": "lmstudio/your-model-name",
-    "url": "http://your-lm-studio-host:1234/v1",
+    "name": "McGavin",
+    "mode_profile": "auto",
+    "model": {
+        "api": "openai-compatible",
+        "url": "http://localhost:8080/v1",
+        "model": "qwen2.5-7b-instruct"
+    },
     "embedding": {
-        "model": "lmstudio/text-embedding-nomic-embed-text-v1.5",
-        "url": "http://your-lm-studio-host:1234/v1"
+        "api": "openai-compatible",
+        "url": "http://localhost:8080/v1",
+        "model": "nomic-embed-text"
     }
 }
 ```
+*(Shorthand prefixes also work: `"llamacpp/your-model"`, `"mlx/your-model"`, `"ollama/your-model"`, `"lmstudio/your-model"`, `"vllm/your-model"`, `"openai/gpt-5.4-mini"`, `"anthropic/claude-sonnet-4-6"`, `"google/gemini-flash-latest"`.)*
 
-Update `settings.js` with your server IP and profile path, then:
+Update `settings.js` with your Minecraft server host/port and profile path, then start the bot from any directory:
 ```bash
 node main.js
 ```
 
 ### In-Game Commands
 
-Talk to the bot in Minecraft chat. Commands can be issued directly:
-
+Direct commands execute immediately without waiting on the LLM:
 ```
-!goal("Mine 64 diamonds and build a house")
+!obtainItem("iron_pickaxe", 1)
+!botMode("auto")
+!findStructure("village")
+!goal("Build a cozy cottage by the river")
 !addGoal("Craft diamond armor")
 !addRule("Collect any visible diamond ore")
 !viewGoals
@@ -161,41 +179,74 @@ Talk to the bot in Minecraft chat. Commands can be issued directly:
 !stop
 ```
 
-Or use natural language:
+Natural language & instant family queries:
 ```
-add goal Mine 64 iron
-add rule collect visible ore
-show goals
-remove rule 1
+Where are you?
+What are you doing?
+How's your health?
+Do you have iron ingots?
+Find a village
+Remember that our main base is at 420 64 -180
+Come help me!
+Stop your goal and follow me
+Give me 4 cooked beef
 ```
+
+---
 
 ## Project Structure
 
 ```
 src/
 ├── agent/
-│   ├── agent.js              # Main agent — message handling, command routing
-│   ├── self_prompter.js       # Goal queue, persistent rules, self-prompt loop
-│   ├── auto_recovery.js        # GOAP-inspired failure recovery engine
-│   ├── generation_lock.js     # Priority-aware LLM serialization (PLAYER > SELF > MEMORY)
-│   ├── commands/
-│   │   ├── actions.js         # !goal, !addGoal, !addRule, !digDown, !digUp, etc.
-│   │   ├── queries.js         # !nearbyBlocks, !stats, !inventory, !viewRules
-│   │   └── index.js           # Command parser and executor
+│   ├── agent.js                    # Core agent lifecycle, events, command dispatch
+│   ├── intent_router.js            # Table-driven zero-LLM family queries, noise filter & parallel chat
+│   ├── mode_profile.js             # survivor / assistant-server / assistant-user / auto + SEED_LADDER
+│   ├── self_prompter.js            # Goal queue, persistent rules, ReplanGovernor-gated loop
+│   ├── replan_governor.js          # Cycle-settled progress gate & graduated [5s..30s] backoff
+│   ├── inventory_freshness.js      # Post-death/respawn inventory sync gate
+│   ├── container_memory.js         # Persistent chest/barrel/shulker/ender-chest tracker
+│   ├── block_tracker.js            # Ref-counted, event-driven spatial block cache
+│   ├── auto_recovery.js            # GOAP-inspired prerequisite recovery engine
+│   ├── generation_lock.js          # Priority-aware LLM mutex (PLAYER > SELF > MEMORY)
+│   ├── modes.js                    # Reactive survival reflexes + zero-LLM maintenance modes
+│   ├── planner/
+│   │   ├── item_catalogue.js       # Declarative item aliases, groups, mine/smelt/craft tables
+│   │   ├── obtain_item.js          # 5-stage deterministic recursive item acquisition engine
+│   │   ├── behaviour_stack.js      # Scoped task material protection frames
+│   │   ├── adaptive_blacklist.js   # Distance/pickaxe-aware blacklist + 2× target hysteresis
+│   │   └── mining_helpers.js       # Vein coalescing & Y-level branch-mining planner
+│   ├── navigation/
+│   │   └── baritone_safety.js      # 5-neighbor avoidBreaking, diagonal hazards, lookahead, standing costs
+│   ├── survival/
+│   │   ├── priority_arbiter.js     # Preemptible behavior arbiter, cascading teardown & emergencyStop
+│   │   ├── food_scorer.js          # HP-weighted food utility scorer (8× saturation at HP < 8)
+│   │   └── maintenance.js          # Hygiene watchdog, safe auto-sleep, zero-LLM auto-craft/smelt
+│   ├── commands/                   # Command registry, actions, queries
 │   └── library/
-│       └── skills.js          # Pathfinding, mining, building, combat skills
+│       ├── full_state.js           # Rich dashboard status & underground biome override
+│       ├── world.js                # BlockTracker-accelerated world queries
+│       └── skills/                 # Modularized skills (blocks, combat, crafting, exploration, inventory, movement, social, zones)
 ├── memory/
-│   ├── confidence_engine.js   # Pattern caching and replay
-│   ├── context_builder.js     # Token-budgeted prompt assembly
-│   ├── episodic_memory.js     # Recent event storage (Vectra)
-│   ├── long_term_memory.js    # Persistent facts (Vectra)
-│   ├── procedural_memory.js   # Command usage patterns
-│   └── seed_memory.js         # Bootstrap knowledge
-├── utils/
-│   └── inventory_utils.js     # Goal-aware auto-discard and inventory scoring
-└── models/
-    └── prompter.js            # LLM interface and prompt orchestration
+│   ├── context_builder.js          # Static KV-cached prefix & token-budgeted prompt assembly
+│   ├── compact_observations.js     # Compact voxels, nearest entities, inventory diffs
+│   ├── confidence_engine.js        # Procedural bypass engine (0.78 Wilson lower bound)
+│   ├── episodic_memory.js          # Vector episodic memory (Vectra)
+│   ├── long_term_memory.js         # Persistent facts & places (Vectra)
+│   └── procedural_memory.js        # Normalized command pattern tracking
+├── models/
+│   ├── openai_compatible.js        # Engine-agnostic OpenAI-compatible adapter + structured output fallback
+│   ├── structured_command.js       # json_schema command builder & truncated-JSON recovery parser
+│   ├── prompter.js                 # Prompt orchestration, shared embeddings & model routing
+│   └── _model_map.js               # Dynamic provider discovery + engine-agnostic aliases
+├── oracle/                         # Client-side cubiomes-WASM structure oracle + level.dat seed discovery
+├── observability/                  # Structured JSONL telemetry streams (StateTicker, Damage, LLM, Recall, Skill, Path)
+└── mindcraft/                      # MindServer web dashboard (live status colors + item/armor icons)
+tests/                              # 33 Vitest suites (200 tests) covering planner, safety, models & skills
 ```
+
+---
+
 ## Why I Forked This Project
 
 If you made it this far, I owe you an explanation. This project was forked for a very personal reason: my children.
@@ -216,9 +267,8 @@ If you like what I have done and it has benefit you in some way, any way, please
 
 Forked from [mindcraft](https://github.com/mindcraft-bots/mindcraft) by [@kolbytn](https://github.com/kolbytn), [@MaxRobinsonTheGreat](https://github.com/MaxRobinsonTheGreat), and the Mindcraft team.
 
-All upstream APIs and model support are preserved — this fork adds local-LLM optimizations on top.
+Architectural ideas for deterministic resource planning, underground safety, container memory, anti-stuck recovery, and survival preemption were inspired by open-source Minecraft bots including AltoClef, Baritone, Voyager, Odyssey, MemorySmith, and `mineflayer-statemachine`.
 
 ## License
 
 Same as upstream Mindcraft.
-
