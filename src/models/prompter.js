@@ -29,21 +29,22 @@ export class Prompter {
         // either file is missing or malformed, degrade to {} so the bot can still
         // start from a fully-specified individual profile (ThatCoolGuyDude.json). A
         // typo or missing file here used to crash the process at startup.
+        const defaults_dir = path.join(__dirname, '../../profiles/defaults');
         let default_profile = {};
         try {
-            default_profile = JSON.parse(readFileSync('./profiles/defaults/_default.json', 'utf8'));
+            default_profile = JSON.parse(readFileSync(path.join(defaults_dir, '_default.json'), 'utf8'));
         } catch (e) {
-            console.warn('[Prompter] ./profiles/defaults/_default.json load failed, using empty defaults:', e.message);
+            console.warn('[Prompter] profiles/defaults/_default.json load failed, using empty defaults:', e.message);
         }
         let base_fp = '';
         if (settings.base_profile.includes('survival')) {
-            base_fp = './profiles/defaults/survival.json';
+            base_fp = path.join(defaults_dir, 'survival.json');
         } else if (settings.base_profile.includes('assistant')) {
-            base_fp = './profiles/defaults/assistant.json';
+            base_fp = path.join(defaults_dir, 'assistant.json');
         } else if (settings.base_profile.includes('creative')) {
-            base_fp = './profiles/defaults/creative.json';
+            base_fp = path.join(defaults_dir, 'creative.json');
         } else if (settings.base_profile.includes('god_mode')) {
-            base_fp = './profiles/defaults/god_mode.json';
+            base_fp = path.join(defaults_dir, 'god_mode.json');
         }
         let base_profile = {};
         try {
