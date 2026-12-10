@@ -106,6 +106,31 @@ export function getFullState(agent) {
         modesSummary = bot.modes?.getMiniDocs() || '';
     } catch (e) { console.warn('[FullState] modes read failed, using default:', e.message); }
 
+    // Upstream f81bc14 + Phase 1 awareness: derive rich activity status so the
+    // dashboard shows Acting / Chatting / Thinking / Stopped / Idle instead of
+    // always "Idle" when no action is currently running.
+    let activity;
+    if (!agent.isIdle()) {
+        activity = { current: agent.actions.currentActionLabel || 'Acting', kind: 'acting' };
+    } else if (agent.mode_profile?._detRunning) {
+        const head = agent.mode_profile.survivorQueue?.[agent.mode_profile.headIndex];
+        activity = {
+            current: head?.predicate?.has ? `Obtaining ${head.predicate.has}` : 'Survivor planner',
+            kind: 'acting',
+        };
+    } else if (convoManager.inConversation()) {
+        const who = convoManager.activeConversation?.name;
+        activity = { current: who ? `Chatting with ${who}` : 'Chatting', kind: 'chatting' };
+    } else if (agent.self_prompter?.isStopped?.()) {
+        activity = { current: 'Stopped', kind: 'stopped' };
+    } else if (agent.self_prompter?.isPaused?.()) {
+        activity = { current: 'Chatting', kind: 'chatting' };
+    } else if (agent.self_prompter?.isActive?.()) {
+        activity = { current: 'Thinking', kind: 'thinking' };
+    } else {
+        activity = { current: 'Idle', kind: 'idle' };
+    }
+
     return {
         name: agent.name,
         gameplay: {
@@ -120,7 +145,8 @@ export function getFullState(agent) {
             timeLabel
         },
         action: {
-            current: agent.isIdle() ? 'Idle' : agent.actions.currentActionLabel,
+            current: activity.current,
+            kind: activity.kind,
             isIdle: agent.isIdle()
         },
         surroundings: {
@@ -163,7 +189,7 @@ function _emptyState(name) {
             timeOfDay: 0,
             timeLabel: 'Unknown'
         },
-        action: { current: 'Idle', isIdle: true },
+        action: { current: 'Idle', kind: 'idle', isIdle: true },
         surroundings: { below: 'unknown', legs: 'unknown', head: 'unknown', firstBlockAboveHead: 'unknown' },
         inventory: {
             counts: {},
