@@ -91,10 +91,16 @@ const settings = {
     "active_polling_interval": 300, // ms between updates during active gameplay
     "idle_polling_interval": 1000, // ms between updates when idle (saves CPU)
 
-    // Model Routing
+    // Model Routing (engine-agnostic: works with llama.cpp, MLX, Ollama, vLLM, LM Studio, cloud APIs)
     "use_fast_model": true, // route MEDIUM confidence responses to fast_model when available
     // To configure, add "fast_model" to your bot profile (e.g., andy.json):
-    //   "fast_model": "lmstudio/your-small-model"
+    //   "fast_model": { "api": "openai-compatible", "url": "http://localhost:8080/v1", "model": "your-small-model" }
+    //   or shorthand: "llamacpp/your-small-model", "mlx/your-small-model", "ollama/your-small-model"
+
+    // Deterministic Survivor Execution (Phase 1 / #37):
+    // Execute structured SEED_LADDER items via obtainItem() with zero LLM calls,
+    // escalating to LLM self_prompter only after repeated dead-ends or for free-form manual !goal entries.
+    "deterministic_survivor": true,
 
     // Context Builder: token-budgeted prompt assembly (experimental)
     "use_context_builder": true, // set true to replace template-based prompts with ContextBuilder

@@ -27,6 +27,14 @@ const apiMap = await (async () => {
             console.warn('Failed to load model module:', file, e?.message || e);
         }
     }
+    // Engine-agnostic aliases for OpenAI-compatible local/self-hosted servers
+    // (llama.cpp server, MLX, KoboldCpp, Jan, TabbyAPI, LocalAI, etc.)
+    const OPENAI_COMPAT_ALIASES = ['llamacpp', 'llama-server', 'mlx', 'local-openai', 'openai_compatible'];
+    if (map['openai-compatible']) {
+        for (const alias of OPENAI_COMPAT_ALIASES) {
+            if (!map[alias]) map[alias] = map['openai-compatible'];
+        }
+    }
     return map;
 })();
 
@@ -34,17 +42,25 @@ export function selectAPI(profile) {
     if (typeof profile === 'string' || profile instanceof String) {
         profile = {model: profile};
     }
-    // backwards compatibility with local->ollama
-    if (profile.api?.includes('local') || profile.model?.includes('local')) {
+    // backwards compatibility with legacy `local/` prefix → ollama (preserve `local-openai/`!)
+    if (profile.api === 'local' || profile.model?.startsWith('local/')) {
         profile.api = 'ollama';
         if (profile.model) {
-            profile.model = profile.model.replace('local', 'ollama');
+            profile.model = profile.model.replace(/^local\//, 'ollama/');
         }
     }
     if (!profile.api) {
-        const api = Object.keys(apiMap).find(key => profile.model?.startsWith(key));
+        // Match longest prefix first so `openai-compatible/` wins over `openai/`
+        const api = Object.keys(apiMap)
+            .sort((a, b) => b.length - a.length)
+            .find(key => profile.model?.startsWith(key + '/') || profile.model === key);
         if (api) {
             profile.api = api;
+        }
+        else if (profile.url) {
+            // Engine-agnostic fallback: if a custom endpoint URL is supplied with an
+            // unprefixed model name, route through the OpenAI-compatible adapter.
+            profile.api = 'openai-compatible';
         }
         else {
             // check for some common models that do not require prefixes
