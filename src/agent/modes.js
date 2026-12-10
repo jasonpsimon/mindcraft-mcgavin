@@ -711,29 +711,64 @@ const modes_list = [
         last_time: Date.now(),
         max_stuck_time: 20,
         prev_dig_block: null,
+        prev_dig_pos: null,
         update: async function (agent) {
-            if (agent.isIdle()) { 
+            const now = Date.now();
+            if (agent.isIdle()) {
                 this.prev_location = null;
                 this.stuck_time = 0;
+                this.prev_dig_block = null;
+                this.prev_dig_pos = null;
+                this.last_time = now;
                 return; // don't get stuck when idle
             }
             const bot = agent.bot;
-            const cur_dig_block = bot.targetDigBlock;
-            if (cur_dig_block && !this.prev_dig_block) {
-                this.prev_dig_block = cur_dig_block;
+            // Phase 2 (#38) Dual-Axis Stuck Detection (AltoClef):
+            // Axis 1 — Pause movement-stuck timer while intentionally eating or
+            // drinking a potion so normal food consumption doesn't false-trigger unstuck.
+            if (bot.autoEat?.isEating || bot._potionDrinking) {
+                this.last_time = now;
+                return;
             }
-            if (this.prev_location && this.prev_location.distanceTo(bot.entity.position) < this.distance && cur_dig_block == this.prev_dig_block) {
-                this.stuck_time += (Date.now() - this.last_time) / 1000;
+
+            const cur_dig_block = bot.targetDigBlock;
+            if (cur_dig_block && !this.prev_dig_pos && cur_dig_block.position) {
+                this.prev_dig_block = cur_dig_block;
+                this.prev_dig_pos = typeof cur_dig_block.position.clone === 'function'
+                    ? cur_dig_block.position.clone()
+                    : cur_dig_block.position;
+            }
+
+            // Axis 2 — When digging, only count real block-break progress (tracked
+            // dig target actually became air) instead of resetting stuck_time on
+            // cancelled/flickering targetDigBlock transitions.
+            let dugTargetBroken = false;
+            if (this.prev_dig_pos && typeof bot.blockAt === 'function') {
+                const liveBlock = bot.blockAt(this.prev_dig_pos);
+                if (liveBlock && (liveBlock.name === 'air' || liveBlock.name === 'cave_air' || liveBlock.name === 'void_air')) {
+                    dugTargetBroken = true;
+                }
+            }
+
+            const movedEnough = this.prev_location && this.prev_location.distanceTo(bot.entity.position) >= this.distance;
+
+            if (this.prev_location && !movedEnough && !dugTargetBroken) {
+                this.stuck_time += (now - this.last_time) / 1000;
             }
             else {
                 this.prev_location = bot.entity.position.clone();
                 this.stuck_time = 0;
-                this.prev_dig_block = null;
+                this.prev_dig_block = cur_dig_block || null;
+                this.prev_dig_pos = cur_dig_block?.position
+                    ? (typeof cur_dig_block.position.clone === 'function' ? cur_dig_block.position.clone() : cur_dig_block.position)
+                    : null;
             }
             const max_stuck_time = cur_dig_block?.name === 'obsidian' ? this.max_stuck_time * 2 : this.max_stuck_time;
             if (this.stuck_time > max_stuck_time) {
                 say(agent, 'I\'m stuck!');
                 this.stuck_time = 0;
+                this.prev_dig_block = null;
+                this.prev_dig_pos = null;
                 execute(this, agent, async () => {
                     const crashTimeout = setTimeout(() => { agent.cleanKill("Got stuck and couldn't get unstuck") }, 10000);
                     await skills.moveAway(bot, 5);
@@ -741,12 +776,14 @@ const modes_list = [
                     say(agent, 'I\'m free.');
                 });
             }
-            this.last_time = Date.now();
+            this.last_time = now;
         },
         unpause: function () {
             this.prev_location = null;
             this.stuck_time = 0;
             this.prev_dig_block = null;
+            this.prev_dig_pos = null;
+            this.last_time = Date.now();
         }
     },
     {
