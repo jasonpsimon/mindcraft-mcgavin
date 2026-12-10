@@ -5,6 +5,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
 import { readFileSync } from 'fs';
+import { mountApiRoutes } from './api_routes.js';
+import { LanWorldScanner } from './lan_discovery.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // Mindserver is:
@@ -14,6 +16,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 let io;
 let server;
+let lanScanner;
 const agent_connections = {};
 const agent_listeners = [];
 
@@ -63,6 +66,15 @@ export function createMindServer(host_public = false, port = 8080) {
     // Serve static files
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     app.use(express.static(path.join(__dirname, 'public')));
+
+    // Phase D1: Mount REST control & discovery APIs
+    lanScanner = new LanWorldScanner();
+    mountApiRoutes(app, {
+        agentConnections: agent_connections,
+        lanScanner,
+        mindcraft,
+        onStatusChange: () => agentsStatusUpdate(),
+    });
 
     // Texture proxy (ported from upstream #654, hardened with strict itemName validation):
     // resolve item/block textures via minecraft-assets with version fallback.
@@ -275,6 +287,12 @@ export function createMindServer(host_public = false, port = 8080) {
             io.emit('bot-output', agentName, message);
         });
 
+        socket.on('emergency-stop', (agentName, data) => {
+            const conn = agent_connections[agentName];
+            if (!conn || !conn.socket) return;
+            conn.socket.emit('emergency-stop', data || { reason: 'ui_emergency_stop' });
+        });
+
         socket.on('listen-to-agents', () => {
             addListener(socket);
         });
@@ -295,6 +313,7 @@ function agentsStatusUpdate(socket) {
     if (!socket) {
         socket = io;
     }
+    if (!socket) return;
     let agents = [];
     for (let agentName in agent_connections) {
         const conn = agent_connections[agentName];
@@ -349,6 +368,11 @@ export function closeMindServer() {
         listenerInterval = null;
     }
     agent_listeners.length = 0;
+
+    if (lanScanner) {
+        try { lanScanner.stop(); } catch { /* ignore */ }
+        lanScanner = null;
+    }
 
     const currentIo = io;
     const currentServer = server;

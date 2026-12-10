@@ -69,6 +69,15 @@ class MindServerProxy {
             }
         });
 
+        this.socket.on('emergency-stop', (data) => {
+            try {
+                const reason = data?.reason || 'ui_emergency_stop';
+                this.agent?.actions?.emergencyStop?.(reason);
+            } catch (error) {
+                console.error('Error handling emergency-stop:', error);
+            }
+        });
+
         this.socket.on('get-full-state', (callback) => {
             try {
                 const state = getFullState(this.agent);

@@ -168,7 +168,15 @@ export function getFullState(agent) {
         },
         modes: {
             summary: modesSummary
-        }
+        },
+        modeProfile: agent.mode_profile ? {
+            configured: agent.mode_profile.configured || 'auto',
+            runtime: agent.mode_profile.runtime || 'survivor',
+            assistantUser: agent.mode_profile.assistant_user || '',
+            survivorHeadIndex: agent.mode_profile.headIndex ?? 0,
+            survivorTotal: Array.isArray(agent.mode_profile.survivorQueue) ? agent.mode_profile.survivorQueue.length : 0,
+            survivorCurrentGoal: agent.mode_profile.survivorQueue?.[agent.mode_profile.headIndex]?.goal || null,
+        } : null
     };
 }
 
@@ -198,7 +206,8 @@ function _emptyState(name) {
             equipment: { helmet: null, chestplate: null, leggings: null, boots: null, mainHand: null }
         },
         nearby: { humanPlayers: [], botPlayers: [], entityTypes: [] },
-        modes: { summary: '' }
+        modes: { summary: '' },
+        modeProfile: null
     };
 }
 
