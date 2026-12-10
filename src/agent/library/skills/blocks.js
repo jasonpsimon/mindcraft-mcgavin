@@ -694,10 +694,14 @@ async function _impl_placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontC
         await goToGoal(bot, new pf.goals.GoalNear(pos.x, pos.y, pos.z, 4));
     }
 
-    // will throw error if an entity is in the way, and sometimes even if the block was placed
+    // will throw error if an entity is in the way, and sometimes even if the block was placed.
+    // Voyager false-error verification: snapshot inventory count beforehand so a
+    // block-update timeout throw doesn't falsely fail when the block actually placed.
+    const countBefore = world.getInventoryCounts(bot)[item_name] || 0;
     try {
         if (item_name.includes('bucket')) {
             await useToolOnBlock(bot, item_name, buildOffBlock);
+            return true;
         }
         else {
             await bot.equip(block_item, 'hand');
@@ -708,6 +712,12 @@ async function _impl_placeBlock(bot, blockType, x, y, z, placeOn='bottom', dontC
             return true;
         }
     } catch (err) {
+        const countAfter = world.getInventoryCounts(bot)[item_name] || 0;
+        const placedBlock = bot.blockAt(target_dest);
+        if (countAfter < countBefore || placedBlock?.name === blockType) {
+            log(bot, `Placed ${blockType} at ${target_dest} (confirmed despite block-update timeout).`);
+            return true;
+        }
         log(bot, `Failed to place ${blockType} at ${target_dest}.`);
         return false;
     }

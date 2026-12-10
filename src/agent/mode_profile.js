@@ -70,6 +70,10 @@
 // resume of self_prompter, reconcile). Mirrors the BT-1..BT-12 convention.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { obtainItem } from './planner/obtain_item.js';
+import { countOwnedItems } from './planner/item_catalogue.js';
+import { withBotLock } from './bot_mutex.js';
+import settings from './settings.js';
 
 export const VALID_PROFILES = Object.freeze([
     'survivor',
@@ -192,6 +196,15 @@ export class ModeProfile {
         this.survivorTimer = null;
         this._lastPushedGoal = null;
         this._survivorLoaded = false;
+
+        // Phase 1 (#37): Deterministic Survivor Executor state.
+        // For SEED_LADDER entries with a `{has, min}` predicate, run obtainItem()
+        // directly with zero LLM calls. Escalate to self_prompter (LLM) only after
+        // DETERMINISTIC_MAX_FAILURES consecutive failures on the same head entry.
+        this._detRunning = false;
+        this._detAbortController = null;
+        this._detFailureCount = 0;
+        this._detFailedGoal = null;
 
         console.log(`[ModeProfile] init configured=${this.configured} runtime=${this.runtime} assistant_user=${this.assistant_user || '(none)'} profile_fp=${this.profile_fp || '(none)'}`);
     }
@@ -710,12 +723,7 @@ export class ModeProfile {
         if (!inv) return false;
         const target = predicate.has;
         const min = Number.isInteger(predicate.min) && predicate.min > 0 ? predicate.min : 1;
-        let count = 0;
-        const slots = inv.slots || [];
-        for (const slot of slots) {
-            if (slot && slot.name === target) count += slot.count;
-        }
-        return count >= min;
+        return countOwnedItems(this.agent.bot, target) >= min;
     }
 
     /**
@@ -750,6 +758,10 @@ export class ModeProfile {
      * whenever runtime leaves 'survivor'.
      */
     _stopSurvivorTimer() {
+        if (this._detAbortController) {
+            try { this._detAbortController.abort(); } catch { /* ignore */ }
+            this._detAbortController = null;
+        }
         if (!this.survivorTimer) return;
         clearInterval(this.survivorTimer);
         this.survivorTimer = null;
@@ -786,9 +798,13 @@ export class ModeProfile {
             console.log(`[ModeProfile] survivorQueue advance reason=natural_completion head=${this.headIndex} goal=${JSON.stringify(head.goal)}`);
             this.headIndex++;
             this._lastPushedGoal = null;
+            this._detFailureCount = 0;
+            this._detFailedGoal = null;
             this._persistSurvivorQueue();
             if (this.headIndex < this.survivorQueue.length) {
-                this._pushHeadGoal('advance-natural');
+                // Re-enter _survivorTick so the next head routes through the
+                // deterministic obtainItem path when eligible (zero LLM calls).
+                this._survivorTick();
             }
             return;
         }
@@ -799,19 +815,108 @@ export class ModeProfile {
             console.log(`[ModeProfile] survivorQueue advance reason=predicate_satisfied head=${this.headIndex} goal=${JSON.stringify(head.goal)} predicate=${JSON.stringify(head.predicate)}`);
             this.headIndex++;
             this._lastPushedGoal = null;
+            this._detFailureCount = 0;
+            this._detFailedGoal = null;
             this._persistSurvivorQueue();
             if (this.headIndex < this.survivorQueue.length) {
-                this._pushHeadGoal('advance-predicate');
+                this._survivorTick();
             }
             return;
         }
 
-        // (4) Ensure the head is being worked on. Push if self_prompter is
-        // stopped (and we haven't already pushed this exact goal — the
-        // latter avoids re-pushing an active goal whose state we're tracking).
+        // (4) Ensure the head is being worked on.
+        // Phase 1 (#37): When the head entry has a structured `{has, min}` predicate
+        // and deterministic survivor execution is enabled, run obtainItem() directly
+        // with ZERO LLM calls. Escalate to self_prompter (LLM) only if deterministic
+        // execution hits repeated dead-ends (2 failures on the same goal) or for
+        // free-form manual goals (predicate === null).
+        const useDeterministic = settings.deterministic_survivor !== false;
+        const canRunDeterministic = useDeterministic
+            && head.predicate
+            && typeof head.predicate.has === 'string'
+            && this.agent?.bot
+            && !(this._detFailedGoal === head.goal && this._detFailureCount >= 2);
+
+        if (canRunDeterministic) {
+            if (!this._detRunning && (!sp || sp.isStopped())) {
+                this._runDeterministicHead(head);
+            }
+            return;
+        }
+
+        // Fallback / manual-goal path: push head goal to self_prompter (LLM).
         if (sp && sp.isStopped() && this._lastPushedGoal !== head.goal) {
             this._pushHeadGoal('initial-push');
         }
+    }
+
+    /**
+     * Execute a structured survivor-ladder head entry deterministically via
+     * `obtainItem()` with zero LLM calls. Releases cleanly on preemption via
+     * AbortController and escalates to LLM after repeated dead-ends.
+     */
+    _runDeterministicHead(head) {
+        if (this._detRunning || this.runtime !== 'survivor') return;
+        const bot = this.agent?.bot;
+        if (!bot) return;
+
+        this._detRunning = true;
+        const ac = new AbortController();
+        this._detAbortController = ac;
+        const targetItem = head.predicate.has;
+        const targetMin = Number.isInteger(head.predicate.min) && head.predicate.min > 0 ? head.predicate.min : 1;
+
+        console.log(`[ModeProfile] survivorQueue deterministic-start head=${this.headIndex} item=${targetItem} min=${targetMin}`);
+
+        Promise.resolve()
+            .then(() => withBotLock(`survivor:obtain:${targetItem}`, () =>
+                obtainItem(bot, targetItem, targetMin, { signal: ac.signal })
+            ))
+            .then((res) => {
+                this._detRunning = false;
+                if (this._detAbortController === ac) {
+                    this._detAbortController = null;
+                }
+                if (this.runtime !== 'survivor' || ac.signal.aborted) return;
+                if (res?.ok || this._evaluatePredicate(head.predicate)) {
+                    console.log(`[ModeProfile] survivorQueue deterministic-ok head=${this.headIndex} item=${targetItem} steps=${(res?.steps || []).join('->') || 'none'}`);
+                    this._detFailureCount = 0;
+                    this._detFailedGoal = null;
+                    // Advance immediately on success (now that _detRunning is cleared)
+                    this._survivorTick();
+                } else {
+                    if (this._detFailedGoal !== head.goal) {
+                        this._detFailedGoal = head.goal;
+                        this._detFailureCount = 1;
+                    } else {
+                        this._detFailureCount++;
+                    }
+                    console.warn(`[ModeProfile] survivorQueue deterministic-fail (${this._detFailureCount}/2) head=${this.headIndex} item=${targetItem} reason=${res?.reason || 'unknown'}`);
+                    if (this._detFailureCount >= 2) {
+                        console.log(`[ModeProfile] survivorQueue escalating head=${this.headIndex} to LLM self_prompter`);
+                        this._pushHeadGoal('deterministic-escalation');
+                    }
+                }
+            })
+            .catch((err) => {
+                this._detRunning = false;
+                if (this._detAbortController === ac) {
+                    this._detAbortController = null;
+                }
+                console.warn(`[ModeProfile] survivorQueue deterministic threw for ${targetItem}: ${err.message}`);
+                if (this._detFailedGoal !== head.goal) {
+                    this._detFailedGoal = head.goal;
+                    this._detFailureCount = 1;
+                } else {
+                    this._detFailureCount++;
+                }
+            })
+            .finally(() => {
+                this._detRunning = false;
+                if (this._detAbortController === ac) {
+                    this._detAbortController = null;
+                }
+            });
     }
 
     /**
@@ -852,6 +957,14 @@ export class ModeProfile {
         // Splice at headIndex — the new entry becomes the head.
         this.survivorQueue.splice(this.headIndex, 0, entry);
         console.log(`[ModeProfile] survivorQueue manual-insert head=${this.headIndex} goal=${JSON.stringify(entry.goal)} queue_len=${this.survivorQueue.length}`);
+        // Abort any in-flight deterministic obtainItem so the manual goal
+        // takes priority cleanly without fighting for bot lock.
+        if (this._detAbortController) {
+            try { this._detAbortController.abort(); } catch (_) {}
+            this._detAbortController = null;
+        }
+        this._detFailureCount = 0;
+        this._detFailedGoal = null;
         // Reset _lastPushedGoal so the immediate push below isn't suppressed
         // by the dedupe gate, AND so stale natural-completion of the previous
         // goal can't trigger a spurious advance on the next tick.

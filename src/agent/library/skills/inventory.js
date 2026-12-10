@@ -9,6 +9,7 @@ import { wrapSkill } from '../../../observability/skill_lifecycle.js';
 import { log, createMovements, _isInAnyProtectedZone, _equipBestToolFor, _isUnderground, _isDangerous } from './_shared.js';
 import { goToGoal, goToPosition, goToPlayer, moveAwayFromEntity } from './movement.js';
 import { craftRecipe } from './crafting.js';
+import { recordContainerSnapshot } from '../../container_memory.js';
 
 
 // === equip ===
@@ -630,8 +631,12 @@ async function _impl_putInChest(bot, itemName, num=-1) {
     let to_put = num === -1 ? item.count : Math.min(num, item.count);
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
     const chestContainer = await bot.openContainer(chest);
-    await chestContainer.deposit(item.type, null, to_put);
-    await chestContainer.close();
+    try {
+        await chestContainer.deposit(item.type, null, to_put);
+        recordContainerSnapshot(bot, chest, chestContainer);
+    } finally {
+        await chestContainer.close();
+    }
     log(bot, `Successfully put ${to_put} ${itemName} in the chest.`);
     return true;
 }
@@ -657,31 +662,33 @@ async function _impl_takeFromChest(bot, itemName, num=-1) {
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
     const chestContainer = await bot.openContainer(chest);
-
-    // Find all matching items in the chest
-    let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
-    if (matchingItems.length === 0) {
-        log(bot, `Could not find any ${itemName} in the chest.`);
-        await chestContainer.close();
-        return false;
-    }
-
-    let totalAvailable = matchingItems.reduce((sum, item) => sum + item.count, 0);
-    let remaining = num === -1 ? totalAvailable : Math.min(num, totalAvailable);
     let totalTaken = 0;
+    try {
+        // Find all matching items in the chest
+        let matchingItems = chestContainer.containerItems().filter(item => item.name === itemName);
+        if (matchingItems.length === 0) {
+            recordContainerSnapshot(bot, chest, chestContainer);
+            log(bot, `Could not find any ${itemName} in the chest.`);
+            return false;
+        }
 
-    // Take items from each slot until we've taken enough or run out
-    for (const item of matchingItems) {
-        if (remaining <= 0) break;
+        let totalAvailable = matchingItems.reduce((sum, item) => sum + item.count, 0);
+        let remaining = num === -1 ? totalAvailable : Math.min(num, totalAvailable);
 
-        let toTakeFromSlot = Math.min(remaining, item.count);
-        await chestContainer.withdraw(item.type, null, toTakeFromSlot);
+        // Take items from each slot until we've taken enough or run out
+        for (const item of matchingItems) {
+            if (remaining <= 0) break;
 
-        totalTaken += toTakeFromSlot;
-        remaining -= toTakeFromSlot;
+            let toTakeFromSlot = Math.min(remaining, item.count);
+            await chestContainer.withdraw(item.type, null, toTakeFromSlot);
+
+            totalTaken += toTakeFromSlot;
+            remaining -= toTakeFromSlot;
+        }
+        recordContainerSnapshot(bot, chest, chestContainer);
+    } finally {
+        await chestContainer.close();
     }
-
-    await chestContainer.close();
     log(bot, `Successfully took ${totalTaken} ${itemName} from the chest.`);
     return totalTaken > 0;
 }
@@ -705,17 +712,21 @@ async function _impl_viewChest(bot) {
     }
     await goToPosition(bot, chest.position.x, chest.position.y, chest.position.z, 2);
     const chestContainer = await bot.openContainer(chest);
-    let items = chestContainer.containerItems();
-    if (items.length === 0) {
-        log(bot, `The chest is empty.`);
-    }
-    else {
-        log(bot, `The chest contains:`);
-        for (let item of items) {
-            log(bot, `${item.count} ${item.name}`);
+    try {
+        let items = chestContainer.containerItems();
+        recordContainerSnapshot(bot, chest, chestContainer);
+        if (items.length === 0) {
+            log(bot, `The chest is empty.`);
         }
+        else {
+            log(bot, `The chest contains:`);
+            for (let item of items) {
+                log(bot, `${item.count} ${item.name}`);
+            }
+        }
+    } finally {
+        await chestContainer.close();
     }
-    await chestContainer.close();
     return true;
 }
 export const viewChest = wrapSkill('viewChest', _impl_viewChest);
