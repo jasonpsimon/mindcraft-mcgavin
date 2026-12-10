@@ -12,6 +12,7 @@
  */
 
 import pf from 'mineflayer-pathfinder';
+import { isSafeToBreak5Neighbor } from '../../navigation/baritone_safety.js';
 
 // Block-family equivalence: when the LLM requests a specific variant but any
 // member of the family would satisfy the goal, expand the search to all members.
@@ -250,6 +251,17 @@ export function createMovements(bot) {
             const label = zone.type === 'spawn' ? 'spawn zone' : `protected zone '${zone.name || zone.type}'`;
             console.log(`[CreateMovements] Inside ${label} — pathfinder dig/scaffold disabled`);
         }
+    }
+
+    // Phase 3 (#39) Baritone 5-neighbor `avoidBreaking` guard: wrap pathfinder's
+    // safeToBreak so every pathing & collection call also checks +Y,+X,-X,+Z,-Z
+    // for lava/fluid pockets and unsupported falling sand/gravel.
+    if (typeof m.safeToBreak === 'function') {
+        const origSafeToBreak = m.safeToBreak.bind(m);
+        m.safeToBreak = (block) => {
+            if (!origSafeToBreak(block)) return false;
+            return isSafeToBreak5Neighbor(bot, block);
+        };
     }
 
     return m;
