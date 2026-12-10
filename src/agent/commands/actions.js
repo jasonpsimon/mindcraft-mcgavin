@@ -1,5 +1,6 @@
 import * as skills from '../library/skills.js';
 import { resolvePersistentRule } from '../persistent_rules.js';
+import { obtainItem } from '../planner/obtain_item.js';
 import settings from '../settings.js';
 import convoManager from '../conversation.js';
 import { autoDiscard } from '../../utils/inventory_utils.js';
@@ -272,6 +273,22 @@ export const actionsList = [
         perform: runAsAction(async (agent, type, num) => {
             await skills.collectBlock(agent.bot, type, num);
         }, false, 10) // 10 minute timeout
+    },
+    {
+        name: '!obtainItem',
+        description: 'Deterministically obtain the specified item and count by resolving the full prerequisite chain (chests, mining, tool upgrades, smelting, crafting) automatically without multiple LLM turns.',
+        params: {
+            'item_name': { type: 'string', description: 'Item or generic group to obtain (e.g. "iron_pickaxe", "shield", "log", "iron_ingot").' },
+            'num': { type: 'int', description: 'Total number of items desired in inventory.', domain: [1, 64, '[]'] },
+        },
+        perform: runAsAction(async (agent, item_name, num) => {
+            const res = await obtainItem(agent.bot, item_name, num);
+            if (res.ok) {
+                skills.log(agent.bot, `Obtained ${res.count} ${res.item} (${res.reason}; steps: ${res.steps.join(' → ') || 'none'}).`);
+            } else {
+                skills.log(agent.bot, `Could not obtain ${num} ${res.item}: ${res.reason} (currently have ${res.count}).`);
+            }
+        })
     },
     {
         name: '!craftRecipe',

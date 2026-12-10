@@ -1,4 +1,5 @@
 import { safeToss, safeTossBatch } from '../agent/library/skills.js';
+import { getBehaviourProtectedItems } from '../agent/planner/behaviour_stack.js';
 
 /**
  * Smart inventory management utilities.
@@ -406,6 +407,11 @@ function _computeBestTierPerRole(totals) {
  * use it in place of ad-hoc aggregation loops.
  */
 function snapshotInventory(bot, goalProtected) {
+    // Merge BehaviourStack scoped protections (AltoClef BotBehaviour pattern)
+    // so active crafting/smelting/gathering chains never have their ingredients
+    // discarded as junk while the task is running.
+    const behaviourProtected = getBehaviourProtectedItems(bot);
+
     const totals = {};
     for (const slot of bot.inventory.slots) {
         if (slot == null || !slot.name) continue;
@@ -422,6 +428,11 @@ function snapshotInventory(bot, goalProtected) {
     let bedKeeperChosen = false;
 
     for (const [name, total] of Object.entries(totals)) {
+        // 0. Active BehaviourStack task protection — never discard materials or
+        //    outputs reserved by an active deterministic task frame.
+        if (behaviourProtected.has(name)) {
+            continue;
+        }
         // 1. Hard singletons — keep exactly 1
         if (SINGLETON_KEEPS.has(name)) {
             const extras = total - 1;

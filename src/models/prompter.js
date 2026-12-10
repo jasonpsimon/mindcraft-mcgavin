@@ -14,6 +14,7 @@ import { getFullState } from '../agent/library/full_state.js';
 import { ContextBuilder } from '../memory/context_builder.js';
 import { GenerationLock, Priority } from '../agent/generation_lock.js';
 import { getPoiContext } from '../agent/poi_memory.js';
+import { getContainerMemory } from '../agent/container_memory.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,8 +77,12 @@ export class Prompter {
         if (this.profile.max_tokens)
             max_tokens = this.profile.max_tokens;
 
-        let chat_model_profile = selectAPI(this.profile.model);
-        if (this.profile.url) chat_model_profile.url = this.profile.url;
+        let raw_chat_model = this.profile.model;
+        if (this.profile.url && typeof raw_chat_model === 'string') {
+            raw_chat_model = { model: raw_chat_model, url: this.profile.url };
+        }
+        let chat_model_profile = selectAPI(raw_chat_model);
+        if (this.profile.url && !chat_model_profile.url) chat_model_profile.url = this.profile.url;
         this.chat_model = createModel(chat_model_profile);
 
         if (this.profile.code_model) {
@@ -124,7 +129,9 @@ export class Prompter {
             this.embedding_model = createModel(embedding_model_profile);
         }
         else {
-            this.embedding_model = createModel({api: chat_model_profile.api});
+            const fallbackEmbedProfile = { api: chat_model_profile.api };
+            if (chat_model_profile.url) fallbackEmbedProfile.url = chat_model_profile.url;
+            this.embedding_model = createModel(fallbackEmbedProfile);
         }
 
         this.skill_libary = new SkillLibrary(agent, this.embedding_model);
@@ -464,9 +471,15 @@ export class Prompter {
             }
 
             // BT-31: POI context — top-N nearest auto-captured POIs in current dimension.
+            // Phase 1 (#37): append concise ContainerMemory summary so the LLM also knows
+            // which recently inspected chests hold useful items.
             let poiContext = '';
             try {
                 poiContext = getPoiContext(agent) || '';
+                const containerSummary = agent?.bot ? getContainerMemory(agent.bot).getContextSummary(agent.bot) : '';
+                if (containerSummary) {
+                    poiContext = poiContext ? `${poiContext}\n${containerSummary}` : containerSummary;
+                }
             } catch (e) {
                 console.warn('[ContextBuilder] poiContext failed:', e.message);
             }
