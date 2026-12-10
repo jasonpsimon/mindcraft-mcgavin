@@ -173,8 +173,16 @@ export function getNearestBlock(bot, block_type, distance=16) {
      * @example
      * let coalBlock = world.getNearestBlock(bot, 'coal_ore', 16);
      **/
+    // Phase 3 (#39): Demand-driven BlockTracker fast path for tracked block types.
+    if (typeof block_type === 'string' && bot?._blockTracker?.isTracked(block_type)) {
+        const cached = bot._blockTracker.getNearest(bot, block_type, distance);
+        if (cached) return cached;
+    }
     let blocks = getNearestBlocks(bot, block_type, distance, 1);
     if (blocks.length > 0) {
+        if (typeof block_type === 'string' && bot?._blockTracker?.isTracked(block_type) && blocks[0]?.position) {
+            bot._blockTracker.addPosition(bot, block_type, blocks[0].position);
+        }
         return blocks[0];
     }
     return null;
