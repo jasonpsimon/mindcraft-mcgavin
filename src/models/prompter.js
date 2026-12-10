@@ -1,6 +1,6 @@
 import { readFileSync, mkdirSync, writeFileSync} from 'fs';
 import { Examples } from '../utils/examples.js';
-import { getCommandDocs, getFilteredCommandDocs, initCommandDocEmbeddings } from '../agent/commands/index.js';
+import { getCommandDocs, getFilteredCommandDocs, initCommandDocEmbeddings, getAvailableCommandNames } from '../agent/commands/index.js';
 import { SkillLibrary } from "../agent/library/skill_library.js";
 import { stringifyTurns, stripThinkTags } from '../utils/text.js';
 import { getCommand } from '../agent/commands/index.js';
@@ -15,6 +15,7 @@ import { ContextBuilder } from '../memory/context_builder.js';
 import { GenerationLock, Priority } from '../agent/generation_lock.js';
 import { getPoiContext } from '../agent/poi_memory.js';
 import { getContainerMemory } from '../agent/container_memory.js';
+import { buildCommandJsonSchema, parseStructuredCommand } from './structured_command.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -575,10 +576,31 @@ export class Prompter {
                     let generation;
 
                     try {
-                        generation = await this.chat_model.sendRequest(requestMessages, prompt);
+                        // Phase 5 (#41): Engine-agnostic capability-gated structured
+                        // self-prompting (only on SELF ticks where no human reads prose).
+                        const useStructuredSelfPrompt =
+                            priority === Priority.SELF &&
+                            settings.structured_self_prompting !== false &&
+                            typeof this.chat_model.supportsStructuredOutput === 'function' &&
+                            this.chat_model.supportsStructuredOutput();
+
+                        if (useStructuredSelfPrompt) {
+                            const responseFormat = buildCommandJsonSchema(getAvailableCommandNames());
+                            generation = await this.chat_model.sendRequest(
+                                requestMessages,
+                                prompt,
+                                '***',
+                                { responseFormat, maxTokens: 96 }
+                            );
+                        } else {
+                            generation = await this.chat_model.sendRequest(requestMessages, prompt);
+                        }
                         if (typeof generation !== 'string') {
                             console.error('Error: Generated response is not a string', generation);
                             throw new Error('Generated response is not a string');
+                        }
+                        if (useStructuredSelfPrompt) {
+                            generation = parseStructuredCommand(stripThinkTags(generation));
                         }
                         console.log("Generated response:", generation);
                         await this._saveLog(prompt, requestMessages, generation, 'conversation');

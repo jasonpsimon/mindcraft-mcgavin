@@ -15,6 +15,10 @@ export function getCommand(name) {
     return commandMap[name];
 }
 
+export function getAvailableCommandNames() {
+    return Object.keys(commandMap);
+}
+
 export function blacklistCommands(commands) {
     const unblockable = ['!stop', '!stats', '!inventory', '!goal', '!recovery-stats'];
     for (let command_name of commands) {

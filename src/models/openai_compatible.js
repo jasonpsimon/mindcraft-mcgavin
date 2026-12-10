@@ -21,6 +21,7 @@
 import OpenAIApi from 'openai';
 import { strictFormat, stripThinkTags } from '../utils/text.js';
 import { withLLMMetrics } from '../utils/retry.js';
+import { isStructuredOutputUnsupportedError } from './structured_command.js';
 
 export class OpenAICompatible {
     static prefix = 'openai-compatible';
@@ -41,14 +42,23 @@ export class OpenAICompatible {
         this.forwardParams = forwardParams;
 
         this.openai = new OpenAIApi({ baseURL, apiKey });
+        // Cached capability flag: flipped to true once if the configured engine
+        // rejects `response_format: { type: 'json_schema' }` so future turns skip it cleanly.
+        this._structuredOutputUnsupported = false;
     }
 
-    async sendRequest(turns, systemMessage, stop_seq = '***') {
+    supportsStructuredOutput() {
+        return !this._structuredOutputUnsupported;
+    }
+
+    async sendRequest(turns, systemMessage, stop_seq = '***', requestOptions = {}) {
         // Shallow-copy turns before strictFormat so recursive retries never double-mutate roles/prefixes
         const safeTurns = (turns || []).map(t => ({ ...t }));
         const messages = [{ role: 'system', content: systemMessage }].concat(strictFormat(safeTurns));
         const model = this.model_name || this.defaultModel;
         let res = null;
+
+        const useStructured = Boolean(requestOptions?.responseFormat && !this._structuredOutputUnsupported);
 
         try {
             console.log(`Awaiting ${this.label} response from model`, model);
@@ -58,6 +68,12 @@ export class OpenAICompatible {
                 stop: stop_seq,
                 ...this.forwardParams,
             };
+            if (useStructured) {
+                pack.response_format = requestOptions.responseFormat;
+                if (typeof requestOptions.maxTokens === 'number' && requestOptions.maxTokens > 0) {
+                    pack.max_tokens = requestOptions.maxTokens;
+                }
+            }
             const completion = await withLLMMetrics(
                 { label: this.label, model },
                 () => this.openai.chat.completions.create(pack),
@@ -72,6 +88,11 @@ export class OpenAICompatible {
             console.log('Received.');
             res = stripThinkTags(content);
         } catch (err) {
+            if (useStructured && isStructuredOutputUnsupportedError(err)) {
+                console.warn(`[${this.label}] Engine does not support json_schema response_format — falling back to unconstrained output for future turns.`);
+                this._structuredOutputUnsupported = true;
+                return await this.sendRequest(turns, systemMessage, stop_seq, { ...requestOptions, responseFormat: null });
+            }
             const errMsg = (err?.message || '').toLowerCase();
             const isContextOverflow =
                 err?.code === 'context_length_exceeded' ||
@@ -80,7 +101,7 @@ export class OpenAICompatible {
                 errMsg.includes('too many tokens');
             if (isContextOverflow && turns && turns.length > 1) {
                 console.log('Context length exceeded, trying again with shorter context.');
-                return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
+                return await this.sendRequest(turns.slice(1), systemMessage, stop_seq, requestOptions);
             } else {
                 console.log(err);
                 res = 'My brain disconnected, try again.';

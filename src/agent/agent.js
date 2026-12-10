@@ -15,6 +15,7 @@ import { hookInventoryFreshness } from './inventory_freshness.js';
 import { hookBlockTracker } from './block_tracker.js';
 import { shouldInterruptOnDamage } from './survival/priority_arbiter.js';
 import { getAutoEatBannedFood } from './survival/food_scorer.js';
+import { matchPlayerIntent } from './intent_router.js';
 import { ConfidenceEngine, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM } from '../memory/index.js';
 import { LongTermMemory } from '../memory/long_term_memory.js';
 import { seedMemory } from '../memory/seed_memory.js';
@@ -593,159 +594,55 @@ export class Agent {
                         }
                     }
 
-                    // --- Natural language goal/rule detection ---
-                    const msg_lower = translation.toLowerCase();
-
-                    // "add a goal to..." / "queue goal..." / "next goal..."
-                    const goalMatch = msg_lower.match(/(?:add (?:a )?goal|queue (?:a )?goal|next goal|new goal)[:\s]+["']?(.+?)["']?\s*$/);
-                    if (goalMatch) {
-                        const goalText = goalMatch[1].replace(/^(?:to |for )/i, '').trim();
-                        const cmdStr = '!addGoal("' + goalText + '")';
-                        console.log('[NaturalLang] Goal detected: ' + cmdStr);
-                        this.routeResponse(username, 'Got it, I\'ll queue that goal: "' + goalText + '"');
-                        await this.history.add(username, translation);
-                        let result = await executeCommand(this, cmdStr);
-                        if (result) await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // "set goal to..." / "your goal is..." / "work on..."
-                    const setGoalMatch = msg_lower.match(/(?:set (?:a |your )?goal|your goal is|work on|start working on|go (?:do|mine|collect|craft|build|find|get))[:\s]+["']?(.+?)["']?\s*$/);
-                    if (setGoalMatch) {
-                        const goalText = setGoalMatch[1].replace(/^(?:to |for )/i, '').trim();
-                        const cmdStr = '!goal("' + goalText + '")';
-                        console.log('[NaturalLang] Set goal detected: ' + cmdStr);
-                        this.routeResponse(username, 'On it! Setting goal: "' + goalText + '"');
-                        await this.history.add(username, translation);
-                        let result = await executeCommand(this, cmdStr);
-                        if (result) await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // "show goals" / "what are my goals" / "list goals"
-                    if (msg_lower.match(/(?:show|list|view|what are|what's in).*(?:goal|queue)/)) {
-                        console.log('[NaturalLang] View goals detected');
-                        await this.history.add(username, translation);
-                        const result = this.self_prompter.viewGoals();
-                        this.routeResponse(username, result);
-                        await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // "add a rule..." / "whenever you see..." / "always collect..."
-                    const ruleMatch = msg_lower.match(/(?:add (?:a )?rule|whenever you (?:see|find|notice)|always (?:collect|mine|pick up|grab))[:\s]+["']?(.+?)["']?\s*$/);
-                    if (ruleMatch) {
-                        const ruleText = ruleMatch[1].trim().replace(/"/g, "'");
-                        const { defaultAction } = resolvePersistentRule(ruleText);
-                        // !addRule takes 1 arg (ruleDescription); condition + action are
-                        // resolved from the shared RULE_PATTERNS registry.
-                        const cmdStr = '!addRule("' + ruleText + '")';
-                        console.log('[NaturalLang] Rule detected: ' + cmdStr);
-                        this.routeResponse(username, 'Rule added: "' + ruleText + '" → ' + defaultAction);
-                        await this.history.add(username, translation);
-                        let result = await executeCommand(this, cmdStr);
-                        if (result) await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // "show rules" / "what are the rules" / "list rules"
-                    if (msg_lower.match(/(?:show|list|view|what are).*(?:rule)/)) {
-                        console.log('[NaturalLang] View rules detected');
-                        await this.history.add(username, translation);
-                        const result = this.self_prompter.viewRules();
-                        this.routeResponse(username, result);
-                        await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // "remove rule #N" / "delete rule N"
-                    const removeRuleMatch = msg_lower.match(/(?:remove|delete|clear) rule[:\s#]*(\d+)/);
-                    if (removeRuleMatch) {
-                        const ruleId = parseInt(removeRuleMatch[1]);
-                        console.log('[NaturalLang] Remove rule #' + ruleId);
-                        const removed = this.self_prompter.removeRule(ruleId);
-                        const result = removed ? 'Rule #' + ruleId + ' removed.' : 'No rule found with ID #' + ruleId;
-                        this.routeResponse(username, result);
-                        await this.history.add(username, translation);
-                        await this.history.add('system', result);
-                        this.history.save();
-                        return;
-                    }
-
-                    // Detect urgent player commands and execute immediately,
-                    // even if the bot is busy generating an LLM response.
-                    // Supports compound commands (e.g. "stop your goal and follow me").
-                    let urgentCmds = [];
-
-                    if (msg_lower.includes('stop') && (msg_lower.includes('goal') || msg_lower.includes('everything') || msg_lower.includes('what you') || msg_lower.includes('doing'))) {
-                        urgentCmds.push('!endGoal');
-                    } else if (msg_lower.match(/\b(stop|halt|stay|wait)\b/)) {
-                        urgentCmds.push('!stop');
-                    }
-                    if (msg_lower.match(/\b(follow me|come here|come with me|follow)\b/)) {
-                        urgentCmds.push('!followPlayer("' + username + '", 3)');
-                    }
-
-                    // "give me [item]" — parse item name and quantity from player request
-                    const giveMatch = msg_lower.match(/(?:give me|hand over|pass me|drop me|toss me)\s+(.+)/);
-                    if (giveMatch) {
-                        let phrase = giveMatch[1].trim()
-                            .replace(/\s*(from your inventory|from inventory|back|please|right now|now)\s*\.?\s*$/g, '')
-                            .replace(/^(my|the|your|both|all|some|a|an)\s+/g, '')
-                            .replace(/^(my|the|your)\s+/g, '');
-                        let qty = 1;
-                        const qtyMatch = phrase.match(/^(\d+|both|all)\s+/);
-                        if (qtyMatch) {
-                            if (qtyMatch[1] === 'both') qty = 2;
-                            else if (qtyMatch[1] === 'all') qty = 64;
-                            else qty = parseInt(qtyMatch[1]) || 1;
-                            phrase = phrase.slice(qtyMatch[0].length);
-                        } else if (msg_lower.includes('both')) {
-                            qty = 2;
+                    // --- Phase 5 (#41): Table-driven Intent Router ---
+                    // Filters server/system noise, answers high-frequency family queries
+                    // with 0 LLM calls (<50ms), executes natural-language goal/rule/urgent
+                    // intents, and supports parallel "Act Now, Chat Warmly" for help calls.
+                    const routed = matchPlayerIntent(this, username, translation);
+                    if (routed.matched) {
+                        if (routed.ignored) {
+                            console.log(`[IntentRouter] Ignored system noise from ${username}`);
+                            return;
                         }
-                        let rawItem = phrase
-                            .replace(/(regular|enchanted|of the|of|my|the|your)/g, '')
-                            .trim()
-                            .replace(/\s+/g, '_');
-                        if (rawItem.endsWith('xes')) rawItem = rawItem.slice(0, -2);
-                        else if (rawItem.endsWith('s') && !rawItem.endsWith('ss')) rawItem = rawItem.slice(0, -1);
-                        rawItem = rawItem.replace(/_+/g, '_').replace(/^_|_$/g, '');
-                        console.log('[PlayerCommand] Give request parsed: item=' + rawItem + ' qty=' + qty + ' to=' + username);
-                        urgentCmds.push('!givePlayer("' + username + '", "' + rawItem + '", ' + qty + ')');
-                    }
+                        const { intent } = routed;
+                        console.log(`[IntentRouter] Matched intent=${intent.name} from=${username} parallel=${Boolean(intent.passToLlm)}`);
 
-                    if (urgentCmds.length > 0) {
-                        console.log('[PlayerCommand] Detected urgent commands: ' + urgentCmds.join(', ') + ' from ' + username);
-                        await this.self_prompter.stop();
+                        if (intent.stopSelfPrompter) {
+                            await this.self_prompter.stop();
+                        }
 
-                        // Build a friendly chat response describing what we're doing
-                        let responseTexts = [];
-                        for (const cmd of urgentCmds) {
-                            if (cmd.includes('endGoal')) responseTexts.push("Alright, stopping my goal!");
-                            else if (cmd.includes('stop')) responseTexts.push("Stopping!");
-                            else if (cmd.includes('followPlayer')) responseTexts.push("Sure, I'll follow you!");
-                            else if (cmd.includes('givePlayer')) {
-                                const itemMatch = cmd.match(/"([^"]+)",\s*"([^"]+)",\s*(\d+)/);
-                                if (itemMatch) responseTexts.push("Here, let me give you " + itemMatch[3] + " " + itemMatch[2].replace(/_/g, ' ') + "!");
+                        if (intent.passToLlm) {
+                            // Parallel "Act Now, Chat Warmly": dispatch immediate action
+                            // without blocking, and fall through to LLM for a friendly reply.
+                            for (const cmd of (intent.commands || [])) {
+                                Promise.resolve()
+                                    .then(() => withBotLock(`intent:${intent.name}`, () => executeCommand(this, cmd)))
+                                    .catch((e) => console.warn(`[IntentRouter] Parallel command ${cmd} failed:`, e.message));
                             }
+                        } else {
+                            if (intent.reply) {
+                                this.routeResponse(username, intent.reply);
+                            }
+                            await this.history.add(username, translation);
+                            if (typeof intent.customAction === 'function') {
+                                const customRes = await intent.customAction(this, username, translation);
+                                if (customRes) await this.history.add('system', customRes);
+                            }
+                            for (const cmd of (intent.commands || [])) {
+                                await this.history.add(this.name, cmd);
+                                const result = await withBotLock(`intent:${intent.name}`, () => executeCommand(this, cmd));
+                                if (result) {
+                                    // Surface command output directly when handler has no static reply (e.g. !findStructure)
+                                    if (!intent.reply) this.routeResponse(username, result);
+                                    await this.history.add('system', result);
+                                }
+                            }
+                            if (intent.reply && (!intent.commands || intent.commands.length === 0)) {
+                                await this.history.add(this.name, intent.reply);
+                            }
+                            this.history.save();
+                            return;
                         }
-                        if (responseTexts.length > 0) {
-                            this.routeResponse(username, responseTexts.join(' '));
-                        }
-
-                        await this.history.add(username, translation);
-                        for (const cmd of urgentCmds) {
-                            await this.history.add(this.name, cmd);
-                            let result = await executeCommand(this, cmd);
-                            if (result) await this.history.add('system', result);
-                        }
-                        this.history.save();
-                        return;
                     }
 
                     // If the bot is currently generating an LLM response, queue the

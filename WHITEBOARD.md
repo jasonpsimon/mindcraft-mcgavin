@@ -64,6 +64,29 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #41. Phase 5 — Kid-Friendly Intent Router, Engine-Agnostic Constrained Self-Prompting & Compact Observations
+
+**Status:** 🚢 shipped awaiting live verification — completes the 6-phase upgrade roadmap (`#36`–`#41`). Replaces the 155-line inline chat regex chain in `agent.js` with a table-driven zero-LLM intent router, adds engine-agnostic capability-gated structured self-prompting with automatic fallback, and introduces compact observation helpers for small-context models.
+
+**What shipped.**
+1. **Table-Driven Intent Router (`src/agent/intent_router.js`, `src/agent/agent.js`):**
+   - `SYSTEM_MESSAGE_PATTERNS` (`isSystemNoise`): drops `[Server]`/`[Console]`/join/leave/advancement/death broadcasts before they reach the LLM.
+   - Declarative `INTENT_HANDLERS` registry (Code Rule 1) covering:
+     - **Zero-LLM instant family queries (<50ms, 0 LLM calls):** `"where are you?"` (coords + dimension + distance), `"what are you doing?"` (mode/goal/action), `"how's your health?"` (HP + hunger), `"do you have <item>?"` (`ItemCatalogue` count), `"find a village / mansion / outpost / ..."` (`#7f` Structure Oracle `!findStructure`), and `"remember that X is Y"` (`long_term_memory.store`).
+     - **Parallel "Act Now, Chat Warmly":** compound help requests (`"come help me!"`) dispatch `!goToPlayer` immediately (<50ms) while still falling through to the LLM for a warm social reply.
+     - All existing natural-language goal/rule/urgent-compound handlers extracted cleanly out of `agent.js` (net -103 lines in `agent.js`).
+2. **Engine-Agnostic Constrained Self-Prompting (`src/models/structured_command.js`, `src/models/openai_compatible.js`, `src/models/prompter.js`, `src/agent/commands/index.js`, `src/utils/retry.js`, `settings.js`):**
+   - `buildCommandJsonSchema(getAvailableCommandNames())`: emits standard OpenAI-compatible `response_format: { type: 'json_schema' }` constraining `Priority.SELF` ticks to `{ cmd: "<valid !command>", args: [...] }` with `max_tokens: 96`.
+   - `parseStructuredCommand`: formats JSON to canonical `!cmd(args...)` syntax with MemorySmith's progressive truncated-JSON fallback parser and plain-text passthrough.
+   - **Automatic engine-agnostic fallback:** `isNonRetryable` in `retry.js` fails fast on 400/422/501/`response_format` errors; `OpenAICompatible` caches `_structuredOutputUnsupported = true` once and retries unconstrained cleanly on any backend that lacks grammar/JSON-schema support (`settings.structured_self_prompting`, default `true`).
+3. **Compact Observation Helpers (`src/memory/compact_observations.js`, `src/agent/library/full_state.js`):**
+   - `getEffectiveBiome` wired into `full_state.js`: reports `"underground"` when `y < 60 && skyLight < 8` (Voyager pattern).
+   - `buildCompactVoxels` (deduplicated nearby blocks), `buildNearestEntities` (nearest-first summary), `computeInventoryDiff` (`+N / -N` delta), and `filterTaskRelevantInventory` (goal/tool/utility-prioritized cap).
+
+**Verification:** `node --check` clean on all 10 modified/created source files; Vitest **32/32 test files, 198/198 tests passing**.
+
+---
+
 ### #40. Phase 4 — Clean Survival Preemption & Zero-LLM Maintenance Loops
 
 **Status:** 🚢 shipped awaiting live verification — adds clean priority preemption with bottom-up cascading teardown, out-of-band emergency stop + per-goal damage interrupt thresholds, HP-weighted food utility scoring, and three zero-LLM idle maintenance loops (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`).
