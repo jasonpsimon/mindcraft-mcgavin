@@ -64,6 +64,39 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #37. Phase 1 — Engine-Agnostic LLM Adapter + Deterministic `obtainItem` Resource Executor
+
+**Status:** 🚢 shipped awaiting live verification — eliminates LM Studio vendor lock-in via a first-class OpenAI-compatible engine adapter (`llama.cpp`, `mlx_lm.server`, Ollama `/v1`, vLLM, SGLang, LM Studio, Jan, KoboldCpp, TabbyAPI, LocalAI) and executes structured `ModeProfile` `SEED_LADDER` items (`wood → stone → iron → diamond`) deterministically with **zero LLM calls**, escalating to `self_prompter` only after 2 failures on the same head or for free-form manual `!goal` entries.
+
+**What shipped.**
+1. **Engine-agnostic OpenAI-compatible adapter (`src/models/openai_compatible.js`, `src/models/_model_map.js`, `src/models/lmstudio.js`, `src/models/vllm.js`, `src/models/prompter.js`, `settings.js`):**
+   - `OpenAICompatible` (`static prefix = 'openai-compatible'`) handles `/v1/chat/completions` + `/v1/embeddings` for any OpenAI-compatible inference engine, with shallow-copied `turns` before `strictFormat`, `finish_reason === 'length'` safety (no cascading retries), `stripThinkTags`, `api_key` stripping, and `withLLMMetrics`.
+   - `LMStudio` and `VLLM` now subclass `OpenAICompatible` as thin backwards-compatible presets (zero duplication).
+   - `_model_map.js` registers `llamacpp`, `llama-server`, `mlx`, `local-openai`, `openai_compatible` aliases, sorts prefix matching longest-first, preserves `local/` → `ollama`, and defaults unprefixed custom-`url` profiles to `openai-compatible`.
+   - `prompter.js` threads top-level `profile.url` into `selectAPI()` and preserves `chat_model_profile.url` on the fallback `embedding_model`.
+2. **Scoped `BehaviourStack` (`src/agent/planner/behaviour_stack.js`, `src/utils/inventory_utils.js`):**
+   - AltoClef-style LIFO frame stack (`push` / `pop` / `withFrame` with guaranteed `finally` unwind).
+   - Wired into `snapshotInventory` at priority 0 so active craft/smelt/gather prerequisites are never discarded as junk mid-task.
+3. **Persistent `ContainerMemory` (`src/agent/container_memory.js`, `src/agent/library/skills/inventory.js`, `src/models/prompter.js`):**
+   - Persists observed chest/barrel/shulker/ender-chest contents to `./bots/<name>/containers.json`.
+   - Lazy validation evicts broken containers in loaded chunks while preserving unloaded chunk entries.
+   - `putInChest` / `takeFromChest` / `viewChest` wrapped in `try / finally` (`chestContainer.close()` always runs + `recordContainerSnapshot`).
+   - Appends a compact 1-line `Known chests:` summary into `poiContext` in `prompter.js`.
+4. **Declarative `ItemCatalogue` + Deterministic `obtainItem` (`src/agent/planner/item_catalogue.js`, `src/agent/planner/obtain_item.js`, `src/agent/commands/actions.js`, `src/agent/human_delays.js`):**
+   - Data-driven lookup tables (`ITEM_ALIASES`, `GENERIC_GROUPS`, `MINE_CATALOGUE`, `SMELT_CATALOGUE`, `MOB_DROP_CATALOGUE`, `CRAFT_CATALOGUE`) plus `minecraft-data` recipe fallback.
+   - 5-stage waterfall: inventory check → nearby ground drops → `ContainerMemory` withdrawal → recursive prerequisite resolution (obtaining crafting table first + 2-pass shared-ingredient top-up + `BehaviourStack` frame) → craft / smelt / mine / hunt.
+   - Strict cycle guard, `maxDepth = 14`, and `AbortSignal` / `bot.interrupt_code` preemption.
+   - New `!obtainItem(item_name, count)` command registered in `actions.js` and `human_delays.GATHER_CRAFT`.
+5. **Zero-LLM Survivor Ladder + Voyager/AltoClef Primitive Hardening (`src/agent/mode_profile.js`, `src/agent/library/skills/crafting.js`, `src/agent/library/skills/blocks.js`):**
+   - `ModeProfile._survivorTick` executes structured `{ has, min }` heads via `withBotLock` + `obtainItem()` directly (zero LLM calls), uses group-aware `countOwnedItems` in `_evaluatePredicate`, aborts cleanly on `manualSurvivorInsert` / mode switch, and escalates to `self_prompter` after 2 failures on the same goal (`settings.deterministic_survivor`, default `true`).
+   - `craftRecipe`: Voyager `failedCraftFeedback` reporting exact shortfall for the closest recipe (`You need: N more X, ...`).
+   - `smeltItem`: furnace session wrapped in `try / finally` so `bot.closeWindow(furnace)` always runs + overshoot-minimizing `_selectBestFitFuel`.
+   - `placeBlock`: Voyager timeout-but-placed confirmation (checks inventory count decrement or target block match when `bot.placeBlock()` throws timeout).
+
+**Verification:** `node --check` clean on all 17 modified/created files; Vitest 19/19 files, 156/156 tests passing (including full empty-inventory → `iron_pickaxe` deterministic tech-tree test, `OpenAICompatible` routing/adapter suite, `BehaviourStack`, `ContainerMemory`, `ModeProfile` deterministic execution & escalation, and hardened `craftRecipe`/`smeltItem`/`placeBlock` tests).
+
+---
+
 ### 7f. Seed-aware structure oracle — client-side cubiomes-WASM
 
 **Status:** 🚢 shipped 2026-04-21 awaiting live verification (`2ab1fdd`) — cubiomes (e61f905) compiled to WASM via emsdk 5.0.6; seed auto-discovered from `level.dat` via prismarine-nbt (already a transitive dep via mineflayer). Default-on with graceful-disable perimeter.
