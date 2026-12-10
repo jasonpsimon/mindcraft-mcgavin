@@ -54,7 +54,9 @@
         "test:watch": "vitest",
         "ui:install": "npm --prefix ui install",
         "ui:dev": "npm --prefix ui run dev",
-        "ui:build": "npm --prefix ui run build"
+        "ui:build": "npm --prefix ui run build",
+        "desktop:install": "npm --prefix desktop install",
+        "desktop:start": "npm --prefix desktop start"
     },
     "vitest": {
         "setupFiles": ["tests/helpers/vitest-setup.js"]
