@@ -11,6 +11,7 @@ import { MemoryBank } from './memory_bank.js';
 import { SelfPrompter } from './self_prompter.js';
 import { resolvePersistentRule } from './persistent_rules.js';
 import { ModeProfile, resolveConfiguredFromProfileJson, resolveAssistantUserFromProfileJson } from './mode_profile.js';
+import { hookInventoryFreshness } from './inventory_freshness.js';
 import { ConfidenceEngine, CONFIDENCE_HIGH, CONFIDENCE_MEDIUM } from '../memory/index.js';
 import { LongTermMemory } from '../memory/long_term_memory.js';
 import { seedMemory } from '../memory/seed_memory.js';
@@ -1092,10 +1093,24 @@ export class Agent {
                         this.routeResponse(source, pre_message);
                 }
 
-                let execute_res = await withBotLock(
-                    `cmd:${command_name}`,
-                    () => executeCommand(this, res)
-                );
+                if (Array.isArray(this._lastExecutedCommands)) {
+                    this._lastExecutedCommands.push(command_name);
+                }
+                const gov = this.self_prompter?.replanGovernor;
+                if (gov && !gov.acquireToolSlot(command_name, 1)) {
+                    console.warn(`[ReplanGovernor] Skipping overlapping duplicate command ${command_name}`);
+                    this.history.add('system', `Command ${command_name} is already in progress; wait or choose another action.`);
+                    continue;
+                }
+                let execute_res;
+                try {
+                    execute_res = await withBotLock(
+                        `cmd:${command_name}`,
+                        () => executeCommand(this, res)
+                    );
+                } finally {
+                    if (gov) gov.releaseToolSlot(command_name);
+                }
 
                 console.log('Agent executed:', command_name, 'and got:', execute_res);
                 used_command = true;
@@ -1280,6 +1295,10 @@ export class Agent {
                 this.cleanKill(msg);
             }
         });
+        // Phase 2 (#38): Inventory freshness gate — mark inventory stale across
+        // death/respawn so ModeProfile predicates never falsely advance on stale slots.
+        hookInventoryFreshness(this.bot);
+
         this.bot.on('death', () => {
             this.actions.cancelResume();
             this.actions.stop();
