@@ -18,6 +18,7 @@
 
 import { formatAge, wordOverlapScore, initVectraIndex } from './memory_utils.js';
 import { logRecall } from '../observability/recall_log.js';
+import { resolveBotDir } from '../utils/paths.js';
 
 export class EpisodicMemory {
     constructor(agentName, embeddingModel = null, options = {}) {
@@ -25,7 +26,7 @@ export class EpisodicMemory {
         this.embeddingModel = embeddingModel;
 
         // Vectra index directory
-        this.indexPath = `./bots/${agentName}/episodic_index`;
+        this.indexPath = resolveBotDir(agentName, 'episodic_index');
         this.index = null; // initialized lazily in _ensureIndex()
         this._indexReady = false;
 

@@ -28,6 +28,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { resolveTelemetryPath } from '../utils/paths.js';
 import { discoverWorldContext } from './seed_discovery.js';
 import { registerFromOracle } from '../agent/poi_memory.js';
 
@@ -225,7 +226,7 @@ async function _asyncInit(agent) {
 
     // 4. Prepare JSONL sink
     if (_opts.jsonlSink) {
-        _jsonlPath = path.resolve(process.cwd(), _opts.jsonlFilename);
+        _jsonlPath = resolveTelemetryPath(_opts.jsonlFilename);
         try {
             fs.mkdirSync(path.dirname(_jsonlPath), { recursive: true });
         } catch (e) {

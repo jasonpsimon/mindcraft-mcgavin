@@ -1,4 +1,4 @@
-import { createMindServer, registerAgent, numStateListeners } from './mindserver.js';
+import { createMindServer, closeMindServer, registerAgent, numStateListeners } from './mindserver.js';
 import { AgentProcess } from '../process/agent_process.js';
 import { getServer } from './mcserver.js';
 import open from 'open';
@@ -100,12 +100,41 @@ export function destroyAgent(agentName) {
     }
 }
 
+export function getRegisteredAgents() {
+    return Object.keys(agent_processes);
+}
+
+export function isInitialized() {
+    return connected;
+}
+
+/**
+ * Gracefully stop all running agent workers, await clean exit (with timeout
+ * escalation to SIGKILL), and close MindServer without forcing `process.exit`.
+ * Safe for both Electron app quit hooks and automated tests.
+ */
+export async function shutdownAll({ timeoutMs = 5000 } = {}) {
+    console.log('[Mindcraft] Shutting down all agents and MindServer...');
+    const names = Object.keys(agent_processes);
+    const stops = names.map((agentName) => {
+        const proc = agent_processes[agentName];
+        delete agent_processes[agentName];
+        if (proc && typeof proc.stopAndWait === 'function') {
+            return proc.stopAndWait(timeoutMs);
+        }
+        if (proc && typeof proc.stop === 'function') {
+            proc.stop();
+        }
+        return Promise.resolve();
+    });
+    await Promise.allSettled(stops);
+    await closeMindServer();
+    connected = false;
+    mindserver = null;
+}
+
 export function shutdown() {
-    console.log('Shutting down');
-    for (let agentName in agent_processes) {
-        agent_processes[agentName].stop();
-    }
-    setTimeout(() => {
+    shutdownAll({ timeoutMs: 2000 }).finally(() => {
         process.exit(0);
-    }, 2000);
+    });
 }

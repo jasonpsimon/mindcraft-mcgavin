@@ -37,7 +37,7 @@ import { DamageStream } from '../observability/damage_stream.js';
 import { hookPathTelemetry, configurePathTelemetry } from '../observability/path_telemetry.js';
 import { hookPlacementTracker, configurePlacementTracker } from '../observability/placement_tracker.js';
 import { hookDoorTracker, configureDoorTracker } from '../observability/door_tracker.js';
-import { hookPoiMemory, configurePoiMemory, getPoiSnapshot } from './poi_memory.js';
+import { hookPoiMemory, configurePoiMemory, getPoiSnapshot, flushPoiMemory } from './poi_memory.js';
 import { hookOracle, configureOracle, getOracleSnapshot } from '../oracle/structure_oracle.js';
 import { Priority } from './generation_lock.js';
 import { withBotLock } from './bot_mutex.js';
@@ -1316,17 +1316,26 @@ export class Agent {
     }
     
 
+    /**
+     * Flush all persistent agent state and stop background timers before exit.
+     * Safe to invoke from cleanKill() or SIGINT/SIGTERM handlers.
+     */
+    flushState() {
+        try { this.history?.save?.(); } catch (_) {}
+        try { this.container_memory?.save?.(); } catch (_) {}
+        try { this.mode_profile?.dispose?.(); } catch (_) {}
+        try { flushPoiMemory(this); } catch (_) {}
+        try { this.state_ticker?.stop?.(); } catch (_) {}
+    }
+
     cleanKill(msg='Killing agent process...', code=1) {
         // BT-bundle(b): structured exit signal before the teardown cascade,
         // so a log tailer sees "why" paired with the process.on('exit') "did".
         const quoted = String(msg).replace(/"/g, '\\"');
         console.log(`[Exit] event=clean_kill code=${code} reason="${quoted}"`);
-        this.history.add('system', msg);
-        this.bot.chat(code > 1 ? 'Restarting.': 'Exiting.');
-        this.history.save();
-        // Stop observability timers before exit so they don't log into a
-        // half-torn-down process or leave rotating file handles open.
-        try { this.state_ticker?.stop(); } catch (_) {}
+        try { this.history?.add?.('system', msg); } catch (_) {}
+        try { this.bot?.chat?.(code > 1 ? 'Restarting.' : 'Exiting.'); } catch (_) {}
+        this.flushState();
         process.exit(code);
     }
     async checkTaskDone() {

@@ -56,6 +56,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { botMutex } from '../agent/bot_mutex.js';
 import { getPathStats } from './path_telemetry.js';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 // Hostile mob types counted toward `nearby_threats`. Kept as a module-level
 // Set so adding a new hostile requires one data entry, not a code change
@@ -95,7 +96,7 @@ export class StateTicker {
         this.intervalMs = options.interval_ms ?? 1000;
         this.logToConsole = options.log_to_console ?? true;
         this.logToFile = options.log_to_file ?? true;
-        this.filePath = options.file_path ?? 'data/state-stream.jsonl';
+        this.filePath = resolveTelemetryPath(options.file_path ?? 'data/state-stream.jsonl');
 
         this._timer = null;
         this._lastTickErrorAt = 0;

@@ -15,12 +15,14 @@
 import { writeFile, mkdir } from 'fs/promises';
 import { readFileSync, existsSync } from 'fs';
 import { createHash } from 'crypto';
+import path from 'path';
+import { resolveBotDir } from '../utils/paths.js';
 
 export class ProceduralMemory {
     constructor(agentName, options = {}) {
         this.agentName = agentName;
-        this.memoryDir = `./bots/${agentName}`;
-        this.memoryFile = `${this.memoryDir}/procedural_memory.json`;
+        this.memoryDir = resolveBotDir(agentName);
+        this.memoryFile = path.join(this.memoryDir, 'procedural_memory.json');
 
         // Map of contextHash → ProceduralEntry
         this.entries = new Map();

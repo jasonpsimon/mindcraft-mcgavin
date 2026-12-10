@@ -1,16 +1,18 @@
 import { readFileSync , writeFileSync, existsSync} from 'fs';
+import { resolveDataPath } from '../../utils/paths.js';
 import { executeCommand } from '../commands/index.js';
 import { getPosition } from '../library/world.js';
 import { ConstructionTaskValidator, Blueprint } from './construction_tasks.js';
 import { CookingTaskInitiator } from './cooking_tasks.js';
 
-const PROGRESS_FILE = './hells_kitchen_progress.json';
+const getProgressFile = () => resolveDataPath('hells_kitchen_progress.json');
 
 const hellsKitchenProgressManager = {
   readProgress: function() {
     try {
-      if (existsSync(PROGRESS_FILE)) {
-        const data = readFileSync(PROGRESS_FILE, 'utf8');
+      const progressFile = getProgressFile();
+      if (existsSync(progressFile)) {
+        const data = readFileSync(progressFile, 'utf8');
         return JSON.parse(data);
       }
     } catch (err) {
@@ -21,7 +23,7 @@ const hellsKitchenProgressManager = {
   
   writeProgress: function(progress) {
     try {
-      writeFileSync(PROGRESS_FILE, JSON.stringify(progress), 'utf8');
+      writeFileSync(getProgressFile(), JSON.stringify(progress), 'utf8');
     } catch (err) {
       console.error('Error writing progress file:', err);
     }

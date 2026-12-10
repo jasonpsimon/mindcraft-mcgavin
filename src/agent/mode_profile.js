@@ -70,6 +70,7 @@
 // resume of self_prompter, reconcile). Mirrors the BT-1..BT-12 convention.
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { resolveBotDir } from '../utils/paths.js';
 import { obtainItem } from './planner/obtain_item.js';
 import { countOwnedItems } from './planner/item_catalogue.js';
 import { isInventoryStale } from './inventory_freshness.js';
@@ -637,7 +638,7 @@ export class ModeProfile {
     _survivorStateFp() {
         const name = this.agent?.name;
         if (!name) return null;
-        return `./bots/${name}/survivor_queue.json`;
+        return resolveBotDir(name, 'survivor_queue.json');
     }
 
     /**
@@ -1001,6 +1002,22 @@ export class ModeProfile {
             this.assistant_user = json.assistant_user;
         }
         console.log(`[ModeProfile] loadJson configured=${this.configured} runtime=${this.runtime} assistant_user=${this.assistant_user || '(none)'}`);
+    }
+
+    /**
+     * Stop background timers, abort any in-flight deterministic survivor step,
+     * and persist the survivor queue if loaded. Safe to call multiple times.
+     */
+    dispose() {
+        this._stopIdleTimer();
+        this._stopSurvivorTimer();
+        if (this._survivorAbortController) {
+            try { this._survivorAbortController.abort(); } catch { /* ignore */ }
+            this._survivorAbortController = null;
+        }
+        if (this._survivorLoaded && Array.isArray(this.survivorQueue) && this.survivorQueue.length > 0) {
+            this._saveSurvivorQueue();
+        }
     }
 }
 

@@ -8,11 +8,13 @@ export class AgentProcess {
     constructor(name, port) {
         this.name = name;
         this.port = port;
+        this._stopping = false;
     }
 
     start(load_memory=false, init_message=null, count_id=0) {
         this.count_id = count_id;
         this.running = true;
+        this._stopping = false;
 
         let args = [init_agent_path, this.name];
         args.push('-n', this.name);
@@ -23,9 +25,18 @@ export class AgentProcess {
             args.push('-m', init_message);
         args.push('-p', this.port);
 
+        // When launched inside a packaged Electron desktop app, process.execPath
+        // points to the Electron binary. Setting ELECTRON_RUN_AS_NODE=1 ensures
+        // the child worker runs as a headless Node process instead of spawning
+        // a second GUI window, while preserving MINDCRAFT_DATA_DIR & env vars.
+        const childEnv = process.versions?.electron
+            ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+            : { ...process.env };
+
         const agentProcess = spawn(process.execPath, args, {
             stdio: 'inherit',
             stderr: 'inherit',
+            env: childEnv,
         });
         
         let last_restart = Date.now();
@@ -33,13 +44,17 @@ export class AgentProcess {
             console.log(`Agent process exited with code ${code} and signal ${signal}`);
             this.running = false;
             logoutAgent(this.name);
+
+            if (this._stopping) {
+                return;
+            }
             
             if (code > 1) {
                 console.log(`Ending task`);
                 process.exit(code);
             }
 
-            if (code !== 0 && signal !== 'SIGINT') {
+            if (code !== 0 && signal !== 'SIGINT' && signal !== 'SIGTERM') {
                 // agent must run for at least 10 seconds before restarting
                 if (Date.now() - last_restart < 10000) {
                     console.error(`Agent process exited too quickly and will not be restarted.`);
@@ -59,8 +74,43 @@ export class AgentProcess {
     }
 
     stop() {
-        if (!this.running) return;
-        this.process.kill('SIGINT');
+        this._stopping = true;
+        if (!this.running || !this.process) return;
+        try {
+            this.process.kill('SIGINT');
+        } catch {
+            // process may already have exited
+        }
+    }
+
+    stopAndWait(timeoutMs = 5000) {
+        this._stopping = true;
+        if (!this.running || !this.process || this.process.exitCode !== null || this.process.signalCode !== null) {
+            this.running = false;
+            return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+            let settled = false;
+            const done = () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                this.running = false;
+                resolve();
+            };
+
+            const timer = setTimeout(() => {
+                if (!settled && this.process && !this.process.killed) {
+                    console.warn(`[AgentProcess] ${this.name} did not exit within ${timeoutMs}ms — sending SIGKILL`);
+                    try { this.process.kill('SIGKILL'); } catch { /* ignore */ }
+                }
+                done();
+            }, timeoutMs);
+            if (typeof timer.unref === 'function') timer.unref();
+
+            this.process.once('exit', done);
+            this.stop();
+        });
     }
 
     forceRestart() {

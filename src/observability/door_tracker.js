@@ -22,6 +22,7 @@
 
 import fs from 'fs';
 import path from 'path';
+import { resolveTelemetryPath } from '../utils/paths.js';
 
 const FIFO_CAP = 50;
 
@@ -75,9 +76,10 @@ function _warnOnce(msg, err) {
 function _writeJsonl(record) {
     if (!_config.log_to_file) return;
     try {
-        const dir = path.dirname(_config.file_path);
+        const targetPath = resolveTelemetryPath(_config.file_path);
+        const dir = path.dirname(targetPath);
         if (dir && !fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-        fs.appendFileSync(_config.file_path, JSON.stringify(record) + '\n');
+        fs.appendFileSync(targetPath, JSON.stringify(record) + '\n');
     } catch (err) {
         _warnOnce('jsonl-write-failed', err);
     }

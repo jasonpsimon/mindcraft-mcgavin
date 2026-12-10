@@ -18,6 +18,7 @@ import { wrapSkill } from '../../../observability/skill_lifecycle.js';
 import { log, createMovements, _isInSpawnZone, _isNearProtectedZone, _isInAnyProtectedZone, SPAWN_PROTECTION_RADIUS, SPAWN_ESCAPE_DISTANCE } from './_shared.js';
 import { goToGoal } from './movement.js';
 import { autoBreakStuckPlant } from './blocks.js';
+import { resolveProtectedZonesPath } from '../../../utils/paths.js';
 
 /**
  * Load manual player-defined protected zones from `player_structures.json` at
@@ -37,7 +38,7 @@ import { autoBreakStuckPlant } from './blocks.js';
  */
 export function loadPlayerStructures(bot) {
     if (!Array.isArray(bot.protectedZones)) bot.protectedZones = [];
-    const filepath = 'player_structures.json';
+    const filepath = resolveProtectedZonesPath();
 
     if (!existsSync(filepath)) {
         console.log('[ProtectedZone] No player_structures.json at repo root — no manual zones loaded (this is normal for fresh installs).');
