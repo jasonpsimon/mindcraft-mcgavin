@@ -1100,6 +1100,25 @@ When the LLM requests a specific wood type (e.g., `oak_log`) that doesn’t exis
 
 ## Shipped — awaiting live verification
 
+### 36. Phase 0 — LLM Context Pipeline, KV-Cache Prefix, Shared Embeddings & Rule-7 Persistent Rules
+
+**Status:** 🚢 shipped — awaiting live verification (PR #3). Closes the `Context Window Audit` ticket and fixes two bugs surfaced during the audit.
+
+**What shipped:**
+- **KV-cache-friendly `ContextBuilder` + no duplicate turns (`src/memory/context_builder.js`, `src/models/prompter.js`):** Separated static, turn-invariant identity/rules (`systemPrompt`) from dynamic per-turn context (`dynamicContext`), spliced `[Current Context]` right before the final user/self-prompt turn so earlier conversation turns stay prefix-stable for LM Studio KV-cache reuse, and stopped duplicating `Conversation:` inside `systemPrompt` (which `lmstudio.js` was concatenating a second time via `strictFormat(turns)`).
+- **Stop duplicating `!nearbyBlocks` in history (`src/agent/agent.js`):** Skipped pushing stale `!nearbyBlocks` snapshots into `this.history` after every action when `settings.use_context_builder` is enabled (Priority 3.5 already injects fresh `nearbyBlocks` every turn).
+- **Single shared query embedding + `Promise.all` (`src/models/prompter.js`, `src/agent/commands/index.js`, `src/memory/episodic_memory.js`, `src/memory/long_term_memory.js`):** Computed `embedding_model.embed(contextQuery)` once per turn, passed the precomputed vector to `getFilteredCommandDocs`, `episodic.getFormattedMemories`, and `long_term_memory.getFormattedKnowledge` concurrently via `Promise.all`, skipped `convo_examples.createExampleMessage()` during self-prompting, and switched `poi_memory.js` to a static import.
+- **LM Studio `finish_reason === 'length'` fix (`src/models/lmstudio.js`):** Stopped throwing `'Context length exceeded'` on `finish_reason === 'length'` (output hitting `max_tokens`), avoiding cascading recursive retries on rambling responses while preserving retry-with-trim on actual input context overflow errors.
+- **Unified `RULE_PATTERNS` registry (`src/agent/persistent_rules.js`, `src/agent/commands/actions.js`, `src/agent/agent.js`):** Single declarative lookup table (Rule 1 + Rule 7) shared by `!addRule`, NL `"add rule ..."` detection (fixes 2-arg `!addRule` bug), and boot restore (fixes `#25` armor durability rule falling back to always-true after restart).
+- **Vitest coverage:** Added `tests/memory/context_builder.test.js`, `tests/memory/shared_embedding.test.js`, `tests/models/lmstudio.test.js`, and `tests/agent/persistent_rules.test.js` (14/14 files, 134/134 tests passing).
+
+**Live verification signals:**
+- `[LLM]` `prompt_tok` drops ~30–50% and `cache_hit` / TTFT improves noticeably on LM Studio (`gemma-4-e4b`).
+- Only 1 `LMStudio-Embed` line per LLM turn during self-prompting (down from 4).
+- Adding an armor durability rule (`!addRule("replace armor when durability is low")`) persists and restores the `<20%` slot 5–8 predicate across restart.
+
+---
+
 ### 30. Bot mode profiles: survivor / assistant-server / assistant-user / auto
 
 **Status:** 🚢 shipped — full BT-30 series complete, awaiting live verification. BT-30a (`a903746`) + BT-30b (`ed49817`) + BT-30c (`d8299ce`) + BT-30d (`c61f680`) + BT-30e (`185e97b`) all landed 2026-04-22 → 2026-04-23. See per-stage as-built recap in the BT sequence below; the most recent ship-note recap lives in `Current state (live on develop)` HEAD. • **Priority:** medium (user-facing control + structured autonomy)
@@ -1215,15 +1234,7 @@ When a player asks the bot for help ("come help me", `!comeHelp`), the bot navig
 
 ### Context Window Audit
 
-**Status:** ⏳ not started • **Priority:** TBD (sized after the audit; escalate if a real budget-pressure problem is found) • **Source:** #17 research pass 2026-04-21 — confirmed skills.js line count is NOT the LLM context flooder (relevant_docs_count=5 top-N filter plus 3 always-show = max 8 skill docs per prompt), so if there is context pressure it lives elsewhere.
-
-Audit where the LLM's prompt budget actually goes before any refactor gets re-prioritised on context-cost grounds.
-
-- **ContextBuilder budget (6908 tokens)** — what's actually consuming it? Have you seen prompt-truncation symptoms?
-- **StateTicker snapshots** — how big are they and how often do they go in?
-- **Chat history / memory-recall buffers**
-
-Open question to kick off this ticket: *Want me to check where the ContextBuilder budget actually goes? That would tell us whether there's a real LLM-context problem to chase, and if so, in what file.*
+**Status:** 🚢 shipped under #36 (Phase 0 — awaiting live verification). Audit confirmed the main prompt waste was (1) `ContextBuilder` embedding `Conversation:` inside `systemPrompt` while `LMStudio.sendRequest` sent `turns` a second time, (2) stale `!nearbyBlocks` accumulating in `history`, (3) dynamic per-turn `systemPrompt` defeating LM Studio KV-cache prefix reuse, and (4) 4 sequential embedding calls per turn. All four addressed in #36.
 
 ---
 

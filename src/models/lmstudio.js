@@ -30,12 +30,25 @@ export class LMStudio {
                 { label: 'LMStudio', model },
                 () => this.openai.chat.completions.create(pack),
             );
-            if (completion.choices[0].finish_reason === 'length')
-                throw new Error('Context length exceeded');
+            const choice = completion.choices?.[0];
+            const content = choice?.message?.content ?? '';
+            if (choice?.finish_reason === 'length') {
+                // finish_reason === 'length' means output hit max_tokens, NOT input
+                // context overflow. Throwing 'Context length exceeded' here used to
+                // trigger recursive turn-slicing retries that burned multiple full
+                // generations whenever the model rambled. Return the truncated text.
+                console.warn(`[LMStudio] Output hit max_tokens (finish_reason=length, chars=${content.length}) — returning truncated output without recursive retry.`);
+            }
             console.log('Received.');
-            res = stripThinkTags(completion.choices[0].message.content);
+            res = stripThinkTags(content);
         } catch (err) {
-            if ((err.message === 'Context length exceeded' || err.code === 'context_length_exceeded') && turns.length > 1) {
+            const errMsg = (err?.message || '').toLowerCase();
+            const isContextOverflow =
+                err?.code === 'context_length_exceeded' ||
+                errMsg.includes('context length') ||
+                errMsg.includes('n_ctx') ||
+                errMsg.includes('too many tokens');
+            if (isContextOverflow && turns.length > 1) {
                 console.log('Context length exceeded, trying again with shorter context.');
                 return await this.sendRequest(turns.slice(1), systemMessage, stop_seq);
             } else {

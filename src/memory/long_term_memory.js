@@ -186,9 +186,10 @@ export class LongTermMemory {
      * @param {string} query - What to search for
      * @param {number} k - Number of results
      * @param {string} category - Optional category filter
+     * @param {Array<number>|null} precomputedVector - Optional precomputed query vector
      * @returns {Array} Top-K matching facts
      */
-    async recall(query, k = null, category = null) {
+    async recall(query, k = null, category = null, precomputedVector = null) {
         k = k || this.topK;
         if (this.facts.size === 0) {
             // BT-4: empty corpus is a distinct retrieval outcome.
@@ -200,9 +201,9 @@ export class LongTermMemory {
         // out of the try block so logRecall fires outside the catch
         // (symmetric with episodic retrieve).
         let vectraFiltered = null;
-        if (this.embeddingModel && this._indexReady && this.index) {
+        if ((precomputedVector || this.embeddingModel) && this._indexReady && this.index) {
             try {
-                const queryVector = await this.embeddingModel.embed(query);
+                const queryVector = precomputedVector || await this.embeddingModel.embed(query);
                 const results = await this.index.queryItems(queryVector, k * 2); // over-fetch for filtering
 
                 let filtered = results.map(r => ({
@@ -271,10 +272,11 @@ export class LongTermMemory {
      *
      * @param {string} query - Current context
      * @param {number} k - Number of facts to retrieve
+     * @param {Array<number>|null} precomputedVector - Optional precomputed query vector
      * @returns {string} Formatted knowledge string
      */
-    async getFormattedKnowledge(query, k = null) {
-        const facts = await this.recall(query, k);
+    async getFormattedKnowledge(query, k = null, precomputedVector = null) {
+        const facts = await this.recall(query, k, null, precomputedVector);
         if (facts.length === 0) return '';
 
         const parts = facts.map(f => {

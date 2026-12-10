@@ -1,4 +1,5 @@
 import * as skills from '../library/skills.js';
+import { resolvePersistentRule } from '../persistent_rules.js';
 import settings from '../settings.js';
 import convoManager from '../conversation.js';
 import { autoDiscard } from '../../utils/inventory_utils.js';
@@ -502,95 +503,9 @@ export const actionsList = [
             'ruleDescription': { type: 'string', description: 'What the rule does, e.g. "collect any visible diamond ore"' },
         },
         perform: async function (agent, ruleDescription) {
-            let action;
-            // Create a rule with a condition that always returns true
-            // The LLM describes the rule; we trust the description for logging
-            // For smart rules, we parse the description for known patterns
-            let conditionFn;
-            const descLower = ruleDescription.toLowerCase();
-
-            if (descLower.includes('diamond ore') || descLower.includes('diamond_ore')) {
-                conditionFn = (agent) => {
-                    try {
-                        const blocks = agent.bot.findBlocks({ matching: (block) =>
-                            block.name.includes('diamond_ore'), maxDistance: 16, count: 1 });
-                        return blocks.length > 0;
-                    } catch { return false; }
-                };
-            } else if (descLower.includes('iron ore') || descLower.includes('iron_ore')) {
-                conditionFn = (agent) => {
-                    try {
-                        const blocks = agent.bot.findBlocks({ matching: (block) =>
-                            block.name.includes('iron_ore'), maxDistance: 16, count: 1 });
-                        return blocks.length > 0;
-                    } catch { return false; }
-                };
-            } else if (descLower.includes('inventory full') || descLower.includes('clean inventory')) {
-                conditionFn = (agent) => {
-                    try {
-                        const slots = agent.bot.inventory.slots;
-                        const usedSlots = slots.filter(s => s !== null).length;
-                        return usedSlots >= 33; // nearly full (36 slots total)
-                    } catch { return false; }
-                };
-            } else if (descLower.includes('low health') || descLower.includes('heal')) {
-                conditionFn = (agent) => {
-                    try { return agent.bot.health <= 8; } catch { return false; }
-                };
-            } else if (descLower.includes('ore') && descLower.includes('collect')) {
-                conditionFn = (agent) => {
-                    try {
-                        const blocks = agent.bot.findBlocks({ matching: (block) =>
-                            block.name.includes('_ore'), maxDistance: 16, count: 1 });
-                        return blocks.length > 0;
-                    } catch { return false; }
-                };
-            } else if (descLower.includes('armor') || descLower.includes('armour') || descLower.includes('durability')) {
-                // BT-25: any equipped armor piece below 20% durability → fire.
-                conditionFn = (agent) => {
-                    try {
-                        const slots = agent.bot.inventory.slots;
-                        for (const slotIdx of [5, 6, 7, 8]) {
-                            const item = slots[slotIdx];
-                            if (!item) continue;
-                            const maxDur = item.maxDurability || 0;
-                            if (maxDur <= 0) continue;
-                            const remaining = maxDur - (item.durabilityUsed || 0);
-                            if (remaining / maxDur < 0.2) return true;
-                        }
-                        return false;
-                    } catch { return false; }
-                };
-            } else {
-                // Default: always-true rule (fires every iteration)
-                conditionFn = () => true;
-            }
-
-            // Auto-generate action from description if not provided
-            if (!action) {
-                const dl = ruleDescription.toLowerCase();
-                if (dl.includes('diamond ore') || dl.includes('diamond_ore'))
-                    action = '!collectBlocks("deepslate_diamond_ore", 3)';
-                else if (dl.includes('iron ore') || dl.includes('iron_ore'))
-                    action = '!collectBlocks("deepslate_iron_ore", 3)';
-                else if (dl.includes('gold ore') || dl.includes('gold_ore'))
-                    action = '!collectBlocks("deepslate_gold_ore", 3)';
-                else if (dl.includes('coal') || dl.includes('coal_ore'))
-                    action = '!collectBlocks("coal_ore", 3)';
-                else if (dl.includes('ore') && dl.includes('collect'))
-                    action = '!searchForBlock("diamond_ore", 64)';
-                else if (dl.includes('inventory full') || dl.includes('clean'))
-                    action = '!autoDiscard(5)';
-                else if (dl.includes('low health') || dl.includes('heal'))
-                    action = '!eat';
-                else if (dl.includes('armor') || dl.includes('armour') || dl.includes('durability'))
-                    action = '!replaceBrokenArmor';
-                else
-                    action = '!searchForBlock("diamond_ore", 64)';
-            }
-
-            const id = agent.self_prompter.addRule(ruleDescription, conditionFn, action);
-            return 'Persistent rule #' + id + ' added: "' + ruleDescription + '" → ' + action;
+            const { conditionFn, defaultAction } = resolvePersistentRule(ruleDescription);
+            const id = agent.self_prompter.addRule(ruleDescription, conditionFn, defaultAction);
+            return 'Persistent rule #' + id + ' added: "' + ruleDescription + '" → ' + defaultAction;
         }
     },
     {
