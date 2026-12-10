@@ -64,6 +64,27 @@ Digital workspace for mindcraft-mcgavin bot development. Holds current state, ac
 
 ## In-progress
 
+### #40. Phase 4 — Clean Survival Preemption & Zero-LLM Maintenance Loops
+
+**Status:** 🚢 shipped awaiting live verification — adds clean priority preemption with bottom-up cascading teardown, out-of-band emergency stop + per-goal damage interrupt thresholds, HP-weighted food utility scoring, and three zero-LLM idle maintenance loops (`hygiene_watchdog`, `auto_sleep`, `auto_maintenance`).
+
+**What shipped.**
+1. **Priority Arbiter, Cascading Teardown & Out-of-Band Emergency Stop (`src/agent/survival/priority_arbiter.js`, `src/agent/action_manager.js`, `src/agent/agent.js`):**
+   - `PriorityArbiter` + `teardownSubtree`: preempts lower-priority behaviors cleanly, cascading `onExit()` bottom-up down the active subtree while preserving task state for resume.
+   - Out-of-band `emergencyStop` (also exposed via `ActionManager.emergencyStop(reason)`): bypasses command/mutex queues immediately, halting pathfinder, active digging, control states, deterministic `ModeProfile` abort controller, and queued resume.
+   - `getDamageInterruptThreshold` / `shouldInterruptOnDamage`: default `6` HP damage-burst threshold over a 3s window during non-combat goals, automatically disabled (`0`) for intentional combat/hunting goals; wired into `agent.js` `health` listener.
+2. **HP-Weighted Food Utility Scorer (`src/agent/survival/food_scorer.js`, `src/agent/agent.js`):**
+   - Declarative vanilla `FOOD_STATS` lookup table with AltoClef's **8× saturation weight when `health < 8`** (`scoreFoodItem`, `selectBestFood`, `getAutoEatBannedFood`).
+   - Dynamically adapts `bot.autoEat.options.priority` (`saturation` at low HP vs `foodPoints` at high HP) and `bannedFood` (preserves golden apples when healthy, avoids rotten flesh/raw chicken unless starving, always bans toxic items).
+3. **Zero-LLM Survival Maintenance Loops (`src/agent/survival/maintenance.js`, `src/agent/modes.js`):**
+   - `hygiene_watchdog` (idle-only, 10s cadence): releases stuck sneak, closes abandoned container windows, clears stuck cursor items, and equips higher-tier armor from inventory.
+   - `auto_sleep` (idle-only, 15s cadence): at night/thunderstorm in the Overworld outside protected zones with no hostiles within 10 blocks, finds a safe `3×2×1` footprint, places bed, sleeps (tracking `"Respawn point set"` / failure messages), and reclaims self-placed bed at dawn.
+   - `auto_maintenance` (idle-only, 20s cadence, `#33` expansion): zero-LLM crafting of sticks (`planks >= 4 && sticks < 8`) and torches (`coal >= 1 && sticks >= 1 && torches < 16`), plus smelting raw ore / cooking raw meat near a furnace with fuel.
+
+**Verification:** `node --check` clean on all 6 modified/created source files; Vitest **29/29 test files, 189/189 tests passing**.
+
+---
+
 ### #39. Phase 3 — Baritone Safety Heuristics, Smart Vein/Branch Mining & Demand-Driven BlockTracker
 
 **Status:** 🚢 shipped awaiting live verification — ports Baritone's core underground survival & mining heuristics, replaces repetitive wide `findBlocks` scans with an incremental spatial `BlockTracker`, and hardens block breaking/placement and unexpected mounts.
