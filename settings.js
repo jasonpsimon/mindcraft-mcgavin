@@ -102,6 +102,11 @@ const settings = {
     // escalating to LLM self_prompter only after repeated dead-ends or for free-form manual !goal entries.
     "deterministic_survivor": true,
 
+    // Engine-Agnostic Constrained Self-Prompting (Phase 5 / #41):
+    // On unattended self-prompt ticks, passes standard OpenAI-compatible `json_schema`
+    // response_format with automatic graceful fallback if the configured engine doesn't support it.
+    "structured_self_prompting": true,
+
     // Context Builder: token-budgeted prompt assembly (experimental)
     "use_context_builder": true, // set true to replace template-based prompts with ContextBuilder
     "context_builder": {

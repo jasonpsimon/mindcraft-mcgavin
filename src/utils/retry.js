@@ -84,6 +84,12 @@ function isNonRetryable(err) {
     // Model not found
     if (code === 'model_not_found' || msg.includes('model not found')) return true;
 
+    // Client-side invalid-request / unsupported-feature errors (e.g. response_format / json_schema)
+    // Retrying the identical payload will never succeed; let the adapter fall back immediately.
+    const status = err.status ?? err.statusCode;
+    if (status === 400 || status === 422 || status === 501) return true;
+    if (msg.includes('response_format') || msg.includes('json_schema')) return true;
+
     return false;
 }
 
