@@ -136,5 +136,117 @@
         "type": "number",
         "description": "Number of seconds allowed for the bot to spawn before throwing an error. Increase when spawning takes a while.",
         "default": 30
+    },
+    "profile_fp": {
+        "type": "string",
+        "description": "Optional path to the profile JSON file for !botMode persistence.",
+        "default": null
+    },
+    "block_place_delay": {
+        "type": "number",
+        "description": "Delay in ms between block placements.",
+        "default": 0
+    },
+    "use_delta_state": {
+        "type": "boolean",
+        "description": "Send compact state diffs instead of full state dumps.",
+        "default": true
+    },
+    "use_filtered_commands": {
+        "type": "boolean",
+        "description": "Embed-filter command docs to the most relevant commands.",
+        "default": true
+    },
+    "relevant_commands_count": {
+        "type": "number",
+        "description": "Number of commands to include when use_filtered_commands is enabled.",
+        "default": 8
+    },
+    "use_fast_model": {
+        "type": "boolean",
+        "description": "Route medium-confidence turns to fast_model when configured.",
+        "default": true
+    },
+    "deterministic_survivor": {
+        "type": "boolean",
+        "description": "Execute structured SEED_LADDER items deterministically via obtainItem() without LLM calls.",
+        "default": true
+    },
+    "structured_self_prompting": {
+        "type": "boolean",
+        "description": "Use OpenAI-compatible json_schema structured outputs during unattended self-prompting.",
+        "default": true
+    },
+    "use_context_builder": {
+        "type": "boolean",
+        "description": "Use KV-cached token-budgeted ContextBuilder prompt assembly.",
+        "default": true
+    },
+    "context_builder": {
+        "type": "object",
+        "description": "Token budget parameters for ContextBuilder.",
+        "default": {
+            "maxTokens": 7500,
+            "charsPerToken": 4,
+            "responseReserve": 592
+        }
+    },
+    "confidence_engine": {
+        "type": "object",
+        "description": "Confidence engine thresholds and retention parameters.",
+        "default": {
+            "highThreshold": 0.78,
+            "mediumThreshold": 0.5,
+            "maxEntries": 1000,
+            "decayRate": 0.01,
+            "minSuccessesForBypass": 3
+        }
+    },
+    "episodic_memory": {
+        "type": "object",
+        "description": "Episodic memory storage and retrieval settings.",
+        "default": {
+            "maxEpisodes": 200,
+            "retrieveCount": 3
+        }
+    },
+    "long_term_memory": {
+        "type": "object",
+        "description": "Long-term memory vector store settings.",
+        "default": {
+            "maxEntries": 500,
+            "duplicateThreshold": 0.92
+        }
+    },
+    "polling_interval": {
+        "type": "number",
+        "description": "Base polling interval in ms.",
+        "default": 300
+    },
+    "adaptive_polling": {
+        "type": "boolean",
+        "description": "Auto-adjust polling interval based on bot activity.",
+        "default": true
+    },
+    "active_polling_interval": {
+        "type": "number",
+        "description": "Polling interval in ms during active gameplay.",
+        "default": 300
+    },
+    "idle_polling_interval": {
+        "type": "number",
+        "description": "Polling interval in ms when idle.",
+        "default": 1000
+    },
+    "state_ticker": {
+        "type": "object",
+        "description": "Structured bot-state pulse observability settings.",
+        "default": {
+            "enabled": true,
+            "interval_ms": 1000,
+            "log_to_console": true,
+            "log_to_file": true,
+            "file_path": "data/state-stream.jsonl"
+        }
     }
 }

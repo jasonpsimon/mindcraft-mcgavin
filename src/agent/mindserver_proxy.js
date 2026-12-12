@@ -22,7 +22,8 @@ class MindServerProxy {
         if (this.connected) return;
         
         this.name = name;
-        this.socket = io(`http://localhost:${port}`);
+        const token = process.env.MINDCRAFT_SERVER_TOKEN;
+        this.socket = io(`http://localhost:${port}`, token ? { auth: { token } } : undefined);
 
         await new Promise((resolve, reject) => {
             this.socket.on('connect', resolve);

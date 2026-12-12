@@ -18,7 +18,7 @@ export const KNOWN_API_KEYS = [
     { envKey: 'OPENAI_API_KEY', provider: 'openai', label: 'OpenAI' },
     { envKey: 'ANTHROPIC_API_KEY', provider: 'anthropic', label: 'Anthropic (Claude)' },
     { envKey: 'GEMINI_API_KEY', provider: 'google', label: 'Google Gemini' },
-    { envKey: 'GROQ_API_KEY', provider: 'groq', label: 'Groq' },
+    { envKey: 'GROQCLOUD_API_KEY', provider: 'groq', label: 'Groq', aliases: ['GROQ_API_KEY'] },
     { envKey: 'DEEPSEEK_API_KEY', provider: 'deepseek', label: 'DeepSeek' },
     { envKey: 'MISTRAL_API_KEY', provider: 'mistral', label: 'Mistral' },
     { envKey: 'OPENROUTER_API_KEY', provider: 'openrouter', label: 'OpenRouter' },
@@ -28,7 +28,13 @@ export const KNOWN_API_KEYS = [
     { envKey: 'HUGGINGFACE_API_KEY', provider: 'huggingface', label: 'Hugging Face' },
 ];
 
-const KNOWN_KEY_SET = new Set(KNOWN_API_KEYS.map((k) => k.envKey));
+const KEY_ALIAS_TO_CANONICAL = new Map();
+for (const entry of KNOWN_API_KEYS) {
+    KEY_ALIAS_TO_CANONICAL.set(entry.envKey, entry.envKey);
+    for (const alias of entry.aliases || []) {
+        KEY_ALIAS_TO_CANONICAL.set(alias, entry.envKey);
+    }
+}
 
 export const TELEMETRY_STREAMS = {
     skill: 'skill-stream.jsonl',
@@ -53,10 +59,20 @@ function safeReadJson(fp, fallback = null) {
     }
 }
 
-function writeJsonAtomic(fp, obj) {
+function writeJsonAtomic(fp, obj, { mode } = {}) {
     const dir = path.dirname(fp);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(fp, JSON.stringify(obj, null, 2) + '\n', 'utf8');
+    const tmpPath = `${fp}.${process.pid}.${Date.now()}.tmp`;
+    const writeOpts = mode !== undefined ? { encoding: 'utf8', mode } : 'utf8';
+    fs.writeFileSync(tmpPath, JSON.stringify(obj, null, 2) + '\n', writeOpts);
+    fs.renameSync(tmpPath, fp);
+    if (mode !== undefined) {
+        try {
+            fs.chmodSync(fp, mode);
+        } catch {
+            // chmod may be a no-op on Windows
+        }
+    }
 }
 
 function validateProfileId(id) {
@@ -73,31 +89,47 @@ function validateProfileId(id) {
 
 export function getApiKeyStatus() {
     return KNOWN_API_KEYS.map((entry) => ({
-        ...entry,
-        configured: Boolean(hasKey(entry.envKey)),
+        envKey: entry.envKey,
+        provider: entry.provider,
+        label: entry.label,
+        configured: Boolean(
+            hasKey(entry.envKey) || (entry.aliases || []).some((a) => hasKey(a))
+        ),
     }));
 }
 
 export function updateApiKey(envKey, value, { persistToFile = false } = {}) {
-    if (!KNOWN_KEY_SET.has(envKey)) {
+    const canonicalKey = KEY_ALIAS_TO_CANONICAL.get(envKey);
+    if (!canonicalKey) {
         throw new Error(`Unknown API key identifier: ${envKey}`);
     }
+    const entry = KNOWN_API_KEYS.find((k) => k.envKey === canonicalKey);
+    const aliases = entry?.aliases || [];
     const cleanVal = value == null ? '' : String(value).trim();
-    setRuntimeKey(envKey, cleanVal);
+    setRuntimeKey(canonicalKey, cleanVal);
+    for (const alias of aliases) {
+        setRuntimeKey(alias, cleanVal);
+    }
 
     if (persistToFile) {
         const keysPath = resolveKeysPath();
         const current = safeReadJson(keysPath, {}) || {};
         if (cleanVal) {
-            current[envKey] = cleanVal;
+            current[canonicalKey] = cleanVal;
         } else {
-            delete current[envKey];
+            delete current[canonicalKey];
+            for (const alias of aliases) {
+                delete current[alias];
+            }
         }
-        writeJsonAtomic(keysPath, current);
+        writeJsonAtomic(keysPath, current, { mode: 0o600 });
         reloadKeys();
     }
 
-    return { envKey, configured: Boolean(hasKey(envKey)) };
+    return {
+        envKey: canonicalKey,
+        configured: Boolean(hasKey(canonicalKey) || aliases.some((a) => hasKey(a))),
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -105,7 +137,12 @@ export function updateApiKey(envKey, value, { persistToFile = false } = {}) {
 // ---------------------------------------------------------------------------
 
 export function getUserProfilesDir() {
-    return resolveDataPath('profiles');
+    const defaultDir = resolveDataPath('profiles');
+    // Never mutate git-tracked ./profiles/ directly when running in CLI/repo-root mode
+    if (path.resolve(defaultDir) === path.resolve(REPO_PROFILES_DIR)) {
+        return resolveDataPath('data/profiles');
+    }
+    return defaultDir;
 }
 
 function scanProfilesDir(dir, source) {

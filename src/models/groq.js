@@ -1,5 +1,5 @@
 import Groq from 'groq-sdk'
-import { getKey } from '../utils/keys.js';
+import { getKey, hasKey } from '../utils/keys.js';
 import { stripThinkTags } from '../utils/text.js';
 import { withLLMMetrics } from '../utils/retry.js';
 
@@ -25,7 +25,10 @@ export class GroqCloudAPI {
         if (this.url)
             console.warn("Groq Cloud has no implementation for custom URLs. Ignoring provided URL.");
 
-        this.groq = new Groq({ apiKey: getKey('GROQCLOUD_API_KEY') });
+        const apiKey = hasKey('GROQCLOUD_API_KEY')
+            ? getKey('GROQCLOUD_API_KEY')
+            : getKey('GROQ_API_KEY');
+        this.groq = new Groq({ apiKey });
 
 
     }

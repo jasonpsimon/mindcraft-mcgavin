@@ -19,25 +19,25 @@
         "google-translate-api-x": "^10.7.1",
         "groq-sdk": "^0.15.0",
         "minecraft-assets": "^1.16.0",
-        "minecraft-data": "^3.97.0",
-        "mineflayer": "^4.39.0",
+        "minecraft-data": "3.97.0",
+        "mineflayer": "4.39.0",
         "mineflayer-armor-manager": "^2.0.1",
         "mineflayer-auto-eat": "^3.3.6",
         "mineflayer-collectblock": "^1.4.1",
         "mineflayer-crafting-util": "^0.2.0",
-        "mineflayer-pathfinder": "^2.4.5",
-        "mineflayer-pvp": "^1.3.2",
+        "mineflayer-pathfinder": "2.4.5",
+        "mineflayer-pvp": "1.3.2",
         "open": "^10.2.0",
         "openai": "^4.4.0",
-        "prismarine-item": "^1.15.0",
-        "prismarine-viewer": "^1.32.0",
+        "prismarine-item": "1.18.0",
+        "prismarine-viewer": "1.33.0",
         "replicate": "^0.29.4",
         "ses": "^1.9.1",
         "socket.io": "^4.7.2",
         "socket.io-client": "^4.7.2",
         "three": "^0.128.0",
         "vec3": "^0.1.10",
-        "vectra": "^0.9.0",
+        "vectra": "0.9.0",
         "yargs": "^17.7.2"
     },
     "optionalDependencies": {
@@ -60,9 +60,6 @@
         "desktop:build:linux": "node desktop/scripts/build_desktop.mjs --linux",
         "desktop:build:win": "node desktop/scripts/build_desktop.mjs --win",
         "desktop:build:mac": "node desktop/scripts/build_desktop.mjs --mac"
-    },
-    "vitest": {
-        "setupFiles": ["tests/helpers/vitest-setup.js"]
     },
     "devDependencies": {
         "patch-package": "^8.0.0",

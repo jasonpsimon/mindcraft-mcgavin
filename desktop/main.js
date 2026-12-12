@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -11,7 +12,12 @@ import {
     Notification,
 } from 'electron';
 import { DesktopSecretStore } from './secret_store.js';
-import { pickAvailablePort, isSafeExternalUrl, isLocalAppUrl } from './helpers.js';
+import {
+    pickAvailablePort,
+    isSafeExternalUrl,
+    isLocalAppUrl,
+    classifyNavigationTarget,
+} from './helpers.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ICON_PATH = path.join(__dirname, 'assets/icon.png');
@@ -24,6 +30,7 @@ let mindcraftModule = null;
 let keysModule = null;
 let secretStore = null;
 let mindserverPort = null;
+let mindserverToken = null;
 let isQuitting = false;
 let trayNoticeShown = false;
 
@@ -47,15 +54,16 @@ function showMainWindow() {
 async function emergencyStopAllFromTray() {
     if (!mindserverPort) return;
     const base = `http://localhost:${mindserverPort}`;
+    const authHeaders = mindserverToken ? { Authorization: `Bearer ${mindserverToken}` } : {};
     try {
-        const res = await fetch(`${base}/api/agents`);
+        const res = await fetch(`${base}/api/agents`, { headers: authHeaders });
         const data = await res.json();
         const active = (data.agents || []).filter((a) => a.in_game);
         await Promise.allSettled(
             active.map((a) =>
                 fetch(`${base}/api/agents/${encodeURIComponent(a.name)}/emergency-stop`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', ...authHeaders },
                     body: JSON.stringify({ reason: 'tray_emergency_stop' }),
                 })
             )
@@ -121,18 +129,41 @@ function createMainWindow(url) {
         },
     });
 
-    // Open external links (e.g., Microsoft login URLs, docs) in the OS browser
+    // Attach per-session bearer token ONLY to requests targeting the local MindServer
+    if (mindserverToken && mindserverPort) {
+        mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+            {
+                urls: [
+                    `http://localhost:${mindserverPort}/*`,
+                    `http://127.0.0.1:${mindserverPort}/*`,
+                    `ws://localhost:${mindserverPort}/*`,
+                    `ws://127.0.0.1:${mindserverPort}/*`,
+                ],
+            },
+            (details, callback) => {
+                details.requestHeaders['Authorization'] = `Bearer ${mindserverToken}`;
+                callback({ requestHeaders: details.requestHeaders });
+            }
+        );
+    }
+
+    // Only allow same-origin local MindServer navigations; open http(s) links in OS browser, block everything else
     mainWindow.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-        if (isSafeExternalUrl(targetUrl) && !isLocalAppUrl(targetUrl, mindserverPort)) {
-            shell.openExternal(targetUrl);
-            return { action: 'deny' };
+        const decision = classifyNavigationTarget(targetUrl, mindserverPort);
+        if (decision === 'local') {
+            return { action: 'allow' };
         }
-        return { action: 'allow' };
+        if (decision === 'external') {
+            shell.openExternal(targetUrl);
+        }
+        return { action: 'deny' };
     });
 
     mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
-        if (!isLocalAppUrl(targetUrl, mindserverPort) && isSafeExternalUrl(targetUrl)) {
-            event.preventDefault();
+        const decision = classifyNavigationTarget(targetUrl, mindserverPort);
+        if (decision === 'local') return;
+        event.preventDefault();
+        if (decision === 'external') {
             shell.openExternal(targetUrl);
         }
     });
@@ -155,10 +186,21 @@ function createMainWindow(url) {
     mainWindow.loadURL(url);
 }
 
-function registerIpcHandlers(dataDir) {
-    ipcMain.handle('desktop:get-data-dir', () => dataDir);
+function assertLocalIpcSender(event) {
+    const senderUrl = event?.senderFrame?.url || '';
+    if (!isLocalAppUrl(senderUrl, mindserverPort)) {
+        throw new Error('Blocked IPC call from non-local frame');
+    }
+}
 
-    ipcMain.handle('desktop:save-secret', (_event, { envKey, value }) => {
+function registerIpcHandlers(dataDir) {
+    ipcMain.handle('desktop:get-data-dir', (event) => {
+        assertLocalIpcSender(event);
+        return dataDir;
+    });
+
+    ipcMain.handle('desktop:save-secret', (event, { envKey, value }) => {
+        assertLocalIpcSender(event);
         const res = secretStore.saveSecret(envKey, value);
         if (res.saved) {
             process.env[res.key] = String(value).trim();
@@ -170,19 +212,23 @@ function registerIpcHandlers(dataDir) {
         return res;
     });
 
-    ipcMain.handle('desktop:delete-secret', (_event, { envKey }) => {
-        const deleted = secretStore.deleteSecret(envKey);
-        delete process.env[envKey];
-        keysModule?.setRuntimeKey?.(envKey, '');
+    ipcMain.handle('desktop:delete-secret', (event, { envKey }) => {
+        assertLocalIpcSender(event);
+        const key = secretStore._validateKeyName(envKey);
+        const deleted = secretStore.deleteSecret(key);
+        delete process.env[key];
+        keysModule?.setRuntimeKey?.(key, '');
         return { deleted };
     });
 
-    ipcMain.handle('desktop:open-data-folder', async () => {
+    ipcMain.handle('desktop:open-data-folder', async (event) => {
+        assertLocalIpcSender(event);
         await shell.openPath(dataDir);
         return { ok: true };
     });
 
-    ipcMain.handle('desktop:open-external', async (_event, { url }) => {
+    ipcMain.handle('desktop:open-external', async (event, { url }) => {
+        assertLocalIpcSender(event);
         if (!isSafeExternalUrl(url)) {
             throw new Error('Blocked unsafe external URL');
         }
@@ -214,9 +260,12 @@ async function bootDesktop() {
     const preferredPort = Number(process.env.MINDCRAFT_DESKTOP_PORT) || 18080;
     const chosenPort = await pickAvailablePort(preferredPort);
 
+    mindserverToken = crypto.randomBytes(32).toString('hex');
+    process.env.MINDCRAFT_SERVER_TOKEN = mindserverToken;
+
     mindcraftModule = await import('../src/mindcraft/mindcraft.js');
     const { getServer } = await import('../src/mindcraft/mindserver.js');
-    await mindcraftModule.init(false, chosenPort, false);
+    await mindcraftModule.init(false, chosenPort, false, { authToken: mindserverToken });
 
     const httpServer = getServer();
     if (httpServer && !httpServer.listening) {

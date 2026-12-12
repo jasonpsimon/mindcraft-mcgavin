@@ -1,7 +1,6 @@
 .vscode/
 .idea/
 node_modules/
-package-lock.json
 code_records/
 scratch.js
 bots/**/action-code/**
@@ -29,3 +28,6 @@ server_data*
 **/.DS_Store
 src/mindcraft-py/__pycache__/
 dist/
+data/
+desktop_settings.json
+secrets.enc.json

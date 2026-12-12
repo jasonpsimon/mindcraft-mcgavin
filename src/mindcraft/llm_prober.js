@@ -42,6 +42,47 @@ function normalizeBaseUrl(url) {
     return String(url || '').trim().replace(/\/+$/, '');
 }
 
+const BLOCKED_PROBE_HOSTS = new Set([
+    '0.0.0.0',
+    '::',
+    '[::]',
+    'metadata.google.internal',
+    'metadata.goog',
+    'instance-data',
+]);
+
+/**
+ * Validate a user-supplied LLM endpoint URL to prevent SSRF against
+ * non-HTTP(S) schemes and cloud/link-local metadata services (169.254.0.0/16, fe80::/10).
+ */
+export function validateProbeUrl(rawUrl) {
+    const normalized = normalizeBaseUrl(rawUrl);
+    if (!normalized) {
+        return { ok: false, error: 'URL is required' };
+    }
+    let parsed;
+    try {
+        parsed = new URL(normalized);
+    } catch {
+        return { ok: false, error: 'Invalid URL format' };
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, error: `Unsupported URL protocol: ${parsed.protocol}` };
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+        !host ||
+        BLOCKED_PROBE_HOSTS.has(host) ||
+        host.startsWith('169.254.') ||
+        /^fe[89ab][0-9a-f]:/.test(host) ||
+        host.startsWith('::ffff:169.254.') ||
+        host.startsWith('::ffff:a9fe:')
+    ) {
+        return { ok: false, error: `Blocked probe host: ${parsed.hostname}` };
+    }
+    return { ok: true, url: normalized };
+}
+
 async function fetchWithTimeout(url, options, timeoutMs, fetchImpl) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -57,7 +98,20 @@ async function fetchWithTimeout(url, options, timeoutMs, fetchImpl) {
  * Probe a single OpenAI-compatible endpoint's `/models` route.
  */
 export async function probeEndpoint(preset, { timeoutMs = 1500, fetchImpl = globalThis.fetch, apiKey = null } = {}) {
-    const baseUrl = normalizeBaseUrl(preset.baseUrl);
+    const check = validateProbeUrl(preset.baseUrl);
+    if (!check.ok) {
+        return {
+            id: preset.id,
+            name: preset.name,
+            api: preset.api || 'openai-compatible',
+            baseUrl: normalizeBaseUrl(preset.baseUrl),
+            status: 'offline',
+            models: [],
+            latencyMs: 0,
+            error: check.error,
+        };
+    }
+    const baseUrl = check.url;
     const modelsUrl = `${baseUrl}${preset.modelsPath || '/models'}`;
     const headers = { Accept: 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
@@ -142,10 +196,11 @@ export async function testOpenAICompatibleConnection({
     timeoutMs = 8000,
     fetchImpl = globalThis.fetch,
 } = {}) {
-    const normalized = normalizeBaseUrl(baseUrl);
-    if (!normalized) {
-        return { ok: false, chatOk: false, jsonSchemaOk: false, error: 'baseUrl is required' };
+    const check = validateProbeUrl(baseUrl);
+    if (!check.ok) {
+        return { ok: false, chatOk: false, jsonSchemaOk: false, error: check.error };
     }
+    const normalized = check.url;
     if (!model || typeof model !== 'string') {
         return { ok: false, chatOk: false, jsonSchemaOk: false, error: 'model is required' };
     }

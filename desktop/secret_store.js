@@ -15,11 +15,27 @@ import path from 'path';
 
 const ENV_KEY_RE = /^[A-Z0-9_]{3,64}$/;
 
+export const ALLOWED_SECRET_KEYS = new Set([
+    'OPENAI_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'GEMINI_API_KEY',
+    'GROQCLOUD_API_KEY',
+    'GROQ_API_KEY',
+    'DEEPSEEK_API_KEY',
+    'MISTRAL_API_KEY',
+    'OPENROUTER_API_KEY',
+    'XAI_API_KEY',
+    'CEREBRAS_API_KEY',
+    'REPLICATE_API_KEY',
+    'HUGGINGFACE_API_KEY',
+]);
+
 export class DesktopSecretStore {
-    constructor({ filePath, safeStorage = null } = {}) {
+    constructor({ filePath, safeStorage = null, allowedKeys = ALLOWED_SECRET_KEYS } = {}) {
         if (!filePath) throw new Error('DesktopSecretStore requires filePath');
         this.filePath = filePath;
         this.safeStorage = safeStorage;
+        this.allowedKeys = allowedKeys instanceof Set ? allowedKeys : ALLOWED_SECRET_KEYS;
     }
 
     isEncryptionAvailable() {
@@ -50,17 +66,28 @@ export class DesktopSecretStore {
     }
 
     _writeRawStore(store) {
-        fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-        fs.writeFileSync(this.filePath, JSON.stringify(store, null, 2) + '\n', {
+        const dir = path.dirname(this.filePath);
+        fs.mkdirSync(dir, { recursive: true });
+        const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+        fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2) + '\n', {
             encoding: 'utf8',
             mode: 0o600,
         });
+        fs.renameSync(tmpPath, this.filePath);
+        try {
+            fs.chmodSync(this.filePath, 0o600);
+        } catch {
+            // chmod may be a no-op on Windows
+        }
     }
 
     _validateKeyName(envKey) {
         const clean = String(envKey || '').trim();
         if (!ENV_KEY_RE.test(clean)) {
             throw new Error(`Invalid secret key name: ${envKey}`);
+        }
+        if (this.allowedKeys && !this.allowedKeys.has(clean)) {
+            throw new Error(`Disallowed secret key name: ${clean}`);
         }
         return clean;
     }
@@ -109,7 +136,7 @@ export class DesktopSecretStore {
         const store = this._readRawStore();
         const result = {};
         for (const [key, entry] of Object.entries(store.secrets || {})) {
-            if (!ENV_KEY_RE.test(key) || !entry || typeof entry.data !== 'string') continue;
+            if (!ENV_KEY_RE.test(key) || (this.allowedKeys && !this.allowedKeys.has(key)) || !entry || typeof entry.data !== 'string') continue;
             try {
                 if (entry.encoding === 'safeStorage') {
                     if (!this.isEncryptionAvailable()) {

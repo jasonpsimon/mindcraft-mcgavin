@@ -1,13 +1,66 @@
 import { Server } from 'socket.io';
+import crypto from 'node:crypto';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import * as mindcraft from './mindcraft.js';
 import { readFileSync } from 'fs';
+import defaultSettings from '../../settings.js';
 import { mountApiRoutes } from './api_routes.js';
 import { LanWorldScanner } from './lan_discovery.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+function isLoopbackHostHeader(hostHeader) {
+    if (!hostHeader || typeof hostHeader !== 'string') return false;
+    const raw = hostHeader.trim().toLowerCase();
+    // IPv6 bracketed host with optional port, e.g. [::1]:8080
+    if (raw.startsWith('[')) {
+        const end = raw.indexOf(']');
+        if (end === -1) return false;
+        return LOOPBACK_HOSTS.has(raw.slice(0, end + 1));
+    }
+    const hostname = raw.split(':')[0];
+    return LOOPBACK_HOSTS.has(hostname);
+}
+
+function isAllowedOriginHeader(originHeader) {
+    // Non-browser local clients (Node fetch, Electron main, AgentProcess) omit Origin
+    if (!originHeader) return true;
+    try {
+        const parsed = new URL(originHeader);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        return LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch {
+        return false;
+    }
+}
+
+function tokensEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractRequestToken(req) {
+    const auth = req?.headers?.authorization;
+    if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+        return auth.slice(7).trim();
+    }
+    const headerToken = req?.headers?.['x-mindcraft-token'];
+    if (typeof headerToken === 'string' && headerToken.trim()) {
+        return headerToken.trim();
+    }
+    return '';
+}
+
+function isInsecureCodingPermitted() {
+    return process.env.MINDCRAFT_ALLOW_INSECURE_CODING === '1' || defaultSettings.allow_insecure_coding === true;
+}
 
 // Mindserver is:
 // - central hub for communication between all agent processes
@@ -58,10 +111,54 @@ export function logoutAgent(agentName) {
 }
 
 // Initialize the server
-export function createMindServer(host_public = false, port = 8080) {
+export function createMindServer(host_public = false, port = 8080, options = {}) {
+    const authToken = options?.authToken ?? process.env.MINDCRAFT_SERVER_TOKEN ?? null;
     const app = express();
     server = http.createServer(app);
-    io = new Server(server);
+    io = new Server(server, {
+        allowRequest: (req, callback) => {
+            if (!isLoopbackHostHeader(req.headers.host)) {
+                return callback('Forbidden host', false);
+            }
+            if (!isAllowedOriginHeader(req.headers.origin)) {
+                return callback('Forbidden origin', false);
+            }
+            return callback(null, true);
+        },
+    });
+
+    if (authToken) {
+        io.use((socket, next) => {
+            const candidate =
+                socket.handshake?.auth?.token ||
+                extractRequestToken(socket.handshake);
+            if (!tokensEqual(candidate, authToken)) {
+                return next(new Error('Unauthorized'));
+            }
+            return next();
+        });
+    }
+
+    // Reject DNS rebinding (non-loopback Host) and cross-origin browser requests
+    app.use((req, res, next) => {
+        if (!isLoopbackHostHeader(req.headers.host)) {
+            return res.status(403).json({ error: 'Forbidden host header' });
+        }
+        if (!isAllowedOriginHeader(req.headers.origin)) {
+            return res.status(403).json({ error: 'Forbidden cross-origin request' });
+        }
+        return next();
+    });
+
+    // Enforce per-session bearer token on API endpoints when configured (e.g. Desktop mode)
+    if (authToken) {
+        app.use('/api', (req, res, next) => {
+            if (!tokensEqual(extractRequestToken(req), authToken)) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+            return next();
+        });
+    }
 
     // Serve static files
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -154,6 +251,10 @@ export function createMindServer(host_public = false, port = 8080) {
                     delete settings[key];
                 }
             }
+            if (settings.allow_insecure_coding && !isInsecureCodingPermitted()) {
+                console.warn('[MindServer] Blocked remote allow_insecure_coding=true (set MINDCRAFT_ALLOW_INSECURE_CODING=1 to enable).');
+                settings.allow_insecure_coding = false;
+            }
             if (settings.profile?.name) {
                 if (settings.profile.name in agent_connections) {
                     callback({ success: false, error: 'Agent already exists' });
@@ -214,25 +315,36 @@ export function createMindServer(host_public = false, port = 8080) {
         });
 
         socket.on('chat-message', (agentName, json) => {
-            if (!agent_connections[agentName]) {
+            const conn = agent_connections[agentName];
+            if (!conn || !conn.socket) {
                 console.warn(`Agent ${agentName} tried to send a message but is not logged in`);
                 return;
             }
-            console.log(`${curAgentName} sending message to ${agentName}: ${json.message}`);
-            agent_connections[agentName].socket.emit('chat-message', curAgentName, json);
+            console.log(`${curAgentName} sending message to ${agentName}: ${json?.message}`);
+            conn.socket.emit('chat-message', curAgentName, json);
         });
 
         socket.on('set-agent-settings', (agentName, settings) => {
             const agent = agent_connections[agentName];
             if (agent) {
+                if (settings?.allow_insecure_coding && !isInsecureCodingPermitted()) {
+                    settings.allow_insecure_coding = false;
+                }
                 agent.setSettings(settings);
-                agent.socket.emit('restart-agent');
+                if (agent.socket) {
+                    agent.socket.emit('restart-agent');
+                }
             }
         });
 
         socket.on('restart-agent', (agentName) => {
+            const agent = agent_connections[agentName];
+            if (!agent || !agent.socket) {
+                console.warn(`Cannot restart agent ${agentName}: not connected`);
+                return;
+            }
             console.log(`Restarting agent: ${agentName}`);
-            agent_connections[agentName].socket.emit('restart-agent');
+            agent.socket.emit('restart-agent');
         });
 
         socket.on('stop-agent', (agentName) => {
@@ -272,12 +384,13 @@ export function createMindServer(host_public = false, port = 8080) {
         });
 
 		socket.on('send-message', (agentName, data) => {
-			if (!agent_connections[agentName]) {
+			const conn = agent_connections[agentName];
+			if (!conn || !conn.socket) {
 				console.warn(`Agent ${agentName} not in game, cannot send message via MindServer.`);
 				return
 			}
 			try {
-				agent_connections[agentName].socket.emit('send-message', data)
+				conn.socket.emit('send-message', data)
 			} catch (error) {
 				console.error('Error: ', error);
 			}
@@ -336,10 +449,24 @@ function addListener(listener_socket) {
             const states = {};
             for (let agentName in agent_connections) {
                 let agent = agent_connections[agentName];
-                if (agent.in_game) {
+                if (agent.in_game && agent.socket) {
                     try {
                         const state = await new Promise((resolve) => {
-                            agent.socket.emit('get-full-state', (s) => resolve(s));
+                            let settled = false;
+                            const timer = setTimeout(() => {
+                                if (!settled) {
+                                    settled = true;
+                                    resolve({ error: 'timeout' });
+                                }
+                            }, 1500);
+                            if (typeof timer.unref === 'function') timer.unref();
+                            agent.socket.emit('get-full-state', (s) => {
+                                if (!settled) {
+                                    settled = true;
+                                    clearTimeout(timer);
+                                    resolve(s);
+                                }
+                            });
                         });
                         states[agentName] = state;
                     } catch (e) {

@@ -5,7 +5,12 @@ import path from 'path';
 import net from 'node:net';
 
 import { DesktopSecretStore } from '../../desktop/secret_store.js';
-import { pickAvailablePort, isSafeExternalUrl, isLocalAppUrl } from '../../desktop/helpers.js';
+import {
+    pickAvailablePort,
+    isSafeExternalUrl,
+    isLocalAppUrl,
+    classifyNavigationTarget,
+} from '../../desktop/helpers.js';
 
 describe('Phase D3 — Electron Desktop Shell Helpers & OS Keychain Store', () => {
     let tmpDir;
@@ -61,6 +66,9 @@ describe('Phase D3 — Electron Desktop Shell Helpers & OS Keychain Store', () =
             expect(store.loadAllSecrets()).toEqual({ GEMINI_API_KEY: 'gem-secret' });
 
             expect(() => store.saveSecret('../bad-key', 'x')).toThrow(/Invalid secret key name/);
+            expect(() => store.saveSecret('NODE_OPTIONS', '--require=/tmp/pwn.js')).toThrow(/Disallowed secret key name/);
+            expect(() => store.saveSecret('LD_PRELOAD', '/tmp/evil.so')).toThrow(/Disallowed secret key name/);
+            expect(() => store.saveSecret('PATH', '/tmp')).toThrow(/Disallowed secret key name/);
         });
     });
 
@@ -87,8 +95,15 @@ describe('Phase D3 — Electron Desktop Shell Helpers & OS Keychain Store', () =
 
             expect(isLocalAppUrl('http://localhost:18080/api/health', 18080)).toBe(true);
             expect(isLocalAppUrl('http://127.0.0.1:18080/', 18080)).toBe(true);
+            expect(isLocalAppUrl('file://localhost:18080/etc/passwd', 18080)).toBe(false);
             expect(isLocalAppUrl('https://github.com/jasonpsimon', 18080)).toBe(false);
             expect(isLocalAppUrl('http://localhost:9999/', 18080)).toBe(false);
+
+            expect(classifyNavigationTarget('http://localhost:18080/dashboard', 18080)).toBe('local');
+            expect(classifyNavigationTarget('https://login.live.com/oauth20_authorize', 18080)).toBe('external');
+            expect(classifyNavigationTarget('file:///etc/passwd', 18080)).toBe('block');
+            expect(classifyNavigationTarget('data:text/html,<script>alert(1)</script>', 18080)).toBe('block');
+            expect(classifyNavigationTarget('javascript:alert(1)', 18080)).toBe('block');
         });
 
         it('ships valid 512x512 app icon and 32x32 tray PNG assets', () => {

@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 #   - the one legitimate factory line in createMovements
 violations=$(grep -rn 'new pf\.Movements' src/ 2>/dev/null \
     | grep -Ev '^[^:]+:[0-9]+:[[:space:]]*(\*|//)' \
-    | grep -Ev 'skills\.js:[0-9]+:[[:space:]]*const m = new pf\.Movements\(bot\);' \
+    | grep -Ev 'src/agent/library/skills/(skills\.js|_shared\.js):[0-9]+:[[:space:]]*const m = new pf\.Movements\(bot\);' \
     || true)
 
 if [ -n "$violations" ]; then
