@@ -1,0 +1,146 @@
+diff --git a/node_modules/vectra/lib/LocalIndex.js b/node_modules/vectra/lib/LocalIndex.js
+index 9c1688a..7612b5a 100644
+--- a/node_modules/vectra/lib/LocalIndex.js
++++ b/node_modules/vectra/lib/LocalIndex.js
+@@ -22,6 +22,7 @@ const wink_nlp_1 = __importDefault(require("wink-nlp"));
+ const wink_eng_lite_web_model_1 = __importDefault(require("wink-eng-lite-web-model"));
+ const storage_1 = require("./storage");
+ const codecs_1 = require("./codecs");
++const fs_promises_1 = require("fs/promises");
+ /**
+  * Local vector index instance.
+  * @remarks
+@@ -127,7 +128,25 @@ class LocalIndex {
+                     metadata_config: (_a = config.metadata_config) !== null && _a !== void 0 ? _a : {},
+                     items: []
+                 };
+-                yield this.storage.upsertFile(pathUtils_1.pathUtils.join(this._folderPath, this._indexName), this._codec.serializeIndex(this._data));
++                const serialized = this._codec.serializeIndex(this._data);
++                const relIndexPath = pathUtils_1.pathUtils.join(this._folderPath, this._indexName);
++                if (this.storage instanceof storage_1.LocalFileStorage) {
++                    // Atomic write: temp + fsync + rename to prevent corruption
++                    const indexPath = this.storage.getFullPath(relIndexPath);
++                    const tmpPath = indexPath + '.tmp';
++                    yield fs_promises_1.writeFile(tmpPath, serialized);
++                    const fh = yield fs_promises_1.open(tmpPath, 'r');
++                    try {
++                        yield fh.sync();
++                    }
++                    finally {
++                        yield fh.close();
++                    }
++                    yield fs_promises_1.rename(tmpPath, indexPath);
++                }
++                else {
++                    yield this.storage.upsertFile(relIndexPath, serialized);
++                }
+             }
+             catch (_b) {
+                 yield this.deleteIndex();
+@@ -205,7 +224,35 @@ class LocalIndex {
+             }
+             try {
+                 // Save index
+-                yield this.storage.upsertFile(pathUtils_1.pathUtils.join(this._folderPath, this._indexName), this._codec.serializeIndex(this._update));
++                const serialized = this._codec.serializeIndex(this._update);
++                const relIndexPath = pathUtils_1.pathUtils.join(this._folderPath, this._indexName);
++                if (this.storage instanceof storage_1.LocalFileStorage) {
++                    const indexPath = this.storage.getFullPath(relIndexPath);
++                    const tmpPath = indexPath + '.tmp';
++                    const bakPath = indexPath + '.bak';
++                    // 1. Write to temp file
++                    yield fs_promises_1.writeFile(tmpPath, serialized);
++                    // 2. fsync to flush to disk (survives power loss, not just process crash)
++                    const fh = yield fs_promises_1.open(tmpPath, 'r');
++                    try {
++                        yield fh.sync();
++                    }
++                    finally {
++                        yield fh.close();
++                    }
++                    // 3. Rotate current index to .bak (fallback if rename fails)
++                    try {
++                        yield fs_promises_1.rename(indexPath, bakPath);
++                    }
++                    catch (_e) {
++                        /* no existing index yet */
++                    }
++                    // 4. Atomic rename .tmp -> index.json
++                    yield fs_promises_1.rename(tmpPath, indexPath);
++                }
++                else {
++                    yield this.storage.upsertFile(relIndexPath, serialized);
++                }
+                 this._data = this._update;
+                 this._update = undefined;
+             }
+@@ -487,8 +534,67 @@ class LocalIndex {
+             if (!(yield this.isIndexCreated())) {
+                 throw new Error('Index does not exist');
+             }
+-            const data = yield this.storage.readFile(pathUtils_1.pathUtils.join(this._folderPath, this.indexName));
+-            this._data = this._codec.deserializeIndex(data);
++            const relIndexPath = pathUtils_1.pathUtils.join(this._folderPath, this.indexName);
++            if (!(this.storage instanceof storage_1.LocalFileStorage)) {
++                const data = yield this.storage.readFile(relIndexPath);
++                this._data = this._codec.deserializeIndex(data);
++                return;
++            }
++            const indexPath = this.storage.getFullPath(relIndexPath);
++            const bakPath = indexPath + '.bak';
++            // Try primary index
++            try {
++                const data = yield fs_promises_1.readFile(indexPath);
++                this._data = this._codec.deserializeIndex(data);
++                return;
++            }
++            catch (primaryErr) {
++                console.warn(`[Vectra] Primary index corrupt: ${primaryErr.message}`);
++            }
++            // Try .bak fallback
++            try {
++                const bakData = yield fs_promises_1.readFile(bakPath);
++                this._data = this._codec.deserializeIndex(bakData);
++                // Restore .bak as primary
++                yield fs_promises_1.writeFile(indexPath, bakData);
++                console.warn(`[Vectra] Restored index from .bak (${this._data.items.length} items)`);
++                return;
++            }
++            catch (bakErr) {
++                console.warn(`[Vectra] Backup also unusable: ${bakErr.message}`);
++            }
++            // Last resort: truncation repair on primary JSON index
++            try {
++                const rawData = yield fs_promises_1.readFile(indexPath);
++                const text = rawData.toString('utf8');
++                for (let i = text.length - 1; i > Math.max(0, text.length - 50000); i--) {
++                    if (text[i] === '}') {
++                        try {
++                            const candidate = text.substring(0, i + 1) + ']}';
++                            const parsed = JSON.parse(candidate);
++                            if (parsed && Array.isArray(parsed.items)) {
++                                this._data = parsed;
++                                const repaired = this._codec.serializeIndex(this._data);
++                                const tmpPath = indexPath + '.tmp';
++                                yield fs_promises_1.writeFile(tmpPath, repaired);
++                                yield fs_promises_1.rename(tmpPath, indexPath);
++                                console.warn(`[Vectra] Repaired truncated index — recovered ${this._data.items.length} items`);
++                                return;
++                            }
++                        }
++                        catch (_e) {
++                            continue;
++                        }
++                    }
++                }
++            }
++            catch (repairErr) {
++                console.warn(`[Vectra] Truncation repair failed: ${repairErr.message}`);
++            }
++            // All recovery failed — start fresh
++            console.warn(`[Vectra] All recovery failed, reinitializing empty index`);
++            this._data = { version: 1, metadata_config: {}, items: [] };
++            yield fs_promises_1.writeFile(indexPath, this._codec.serializeIndex(this._data));
+         });
+     }
+     addItemToUpdate(item, unique) {

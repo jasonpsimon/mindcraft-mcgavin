@@ -19,7 +19,7 @@ describe('Shared query vector reuse across memory subsystems (Phase 0)', () => {
         const out = await mem.getFormattedMemories('mine iron', 3, precomputed);
 
         expect(embedSpy).not.toHaveBeenCalled();
-        expect(mem.index.queryItems).toHaveBeenCalledWith(precomputed, 3);
+        expect(mem.index.queryItems).toHaveBeenCalledWith(precomputed, 'mine iron', 3);
         expect(out).toContain('Mined iron');
     });
 
@@ -39,7 +39,7 @@ describe('Shared query vector reuse across memory subsystems (Phase 0)', () => {
         const out = await ltm.getFormattedKnowledge('where is base', 5, precomputed);
 
         expect(embedSpy).not.toHaveBeenCalled();
-        expect(ltm.index.queryItems).toHaveBeenCalledWith(precomputed, 10);
+        expect(ltm.index.queryItems).toHaveBeenCalledWith(precomputed, 'where is base', 10);
         expect(out).toContain('Base at 0,64,0');
     });
 });

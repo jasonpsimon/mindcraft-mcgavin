@@ -155,7 +155,7 @@ export class EpisodicMemory {
         if ((precomputedVector || this.embeddingModel) && this._indexReady && this.index) {
             try {
                 const queryVector = precomputedVector || await this.embeddingModel.embed(query);
-                const results = await this.index.queryItems(queryVector, k);
+                const results = await this.index.queryItems(queryVector, query, k);
 
                 if (results && results.length > 0) {
                     vectraMapped = results.map(r => ({
