@@ -1,17 +1,17 @@
 const settings = {
     "minecraft_version": "1.21.4", // or specific version like "1.21.6"
-    "host": "localhost", // or "127.0.0.1", "your.ip.address.here"
+    "host": "192.168.1.198", // or "localhost", "your.ip.address.here"
     "port": 55916, // set to -1 to automatically scan for open ports
-    "auth": "offline", // "offline" or "microsoft"
+    "auth": "microsoft", // or "microsoft"
 
     // the mindserver manages all agents and hosts the UI
-    "mindserver_port": 8080,
+    "mindserver_port": 8082,
     "auto_open_ui": false, // opens UI in browser on startup
     
     "base_profile": "survival", // survival, assistant, creative, or god_mode
     "profiles": [
-        "./andy.json",
-        // "./ThatCoolGuyDude.json",
+        "./ThatCoolGuyDude.json",
+        // "./andy.json",
         // "./profiles/gpt.json",
         // "./profiles/claude.json",
         // "./profiles/gemini.json",

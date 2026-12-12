@@ -131,6 +131,8 @@ describe('Phase D1 — MindServer Control & Discovery APIs', () => {
 
         it('blocks cloud metadata and non-HTTP(S) URLs in SSRF guard', async () => {
             expect(validateProbeUrl('http://169.254.169.254/latest/meta-data/').ok).toBe(false);
+            expect(validateProbeUrl('http://[::ffff:169.254.169.254]/latest/meta-data/').ok).toBe(false);
+            expect(validateProbeUrl('http://[fe90::1]/v1').ok).toBe(false);
             expect(validateProbeUrl('http://metadata.google.internal/computeMetadata/v1/').ok).toBe(false);
             expect(validateProbeUrl('file:///etc/passwd').ok).toBe(false);
             expect(validateProbeUrl('http://0.0.0.0:8080/v1').ok).toBe(false);
@@ -371,6 +373,14 @@ describe('Phase D1 — MindServer Control & Discovery APIs', () => {
             const groqBody = await groqRes.json();
             expect(groqBody.envKey).toBe('GROQCLOUD_API_KEY');
             expect(groqBody.configured).toBe(true);
+
+            // Clearing canonical key also clears alias so Groq reports unconfigured
+            const groqClear = await fetch(`${baseUrl}/api/keys`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ envKey: 'GROQCLOUD_API_KEY', value: '', persistToFile: true }),
+            });
+            expect((await groqClear.json()).configured).toBe(false);
 
             const keysStat = fs.statSync(path.join(tmpDir, 'keys.json'));
             if (process.platform !== 'win32') {

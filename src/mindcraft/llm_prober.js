@@ -74,8 +74,9 @@ export function validateProbeUrl(rawUrl) {
         !host ||
         BLOCKED_PROBE_HOSTS.has(host) ||
         host.startsWith('169.254.') ||
-        host.startsWith('fe80:') ||
-        host.startsWith('::ffff:169.254.')
+        /^fe[89ab][0-9a-f]:/.test(host) ||
+        host.startsWith('::ffff:169.254.') ||
+        host.startsWith('::ffff:a9fe:')
     ) {
         return { ok: false, error: `Blocked probe host: ${parsed.hostname}` };
     }

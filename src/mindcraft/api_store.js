@@ -103,10 +103,12 @@ export function updateApiKey(envKey, value, { persistToFile = false } = {}) {
     if (!canonicalKey) {
         throw new Error(`Unknown API key identifier: ${envKey}`);
     }
+    const entry = KNOWN_API_KEYS.find((k) => k.envKey === canonicalKey);
+    const aliases = entry?.aliases || [];
     const cleanVal = value == null ? '' : String(value).trim();
     setRuntimeKey(canonicalKey, cleanVal);
-    if (envKey !== canonicalKey) {
-        setRuntimeKey(envKey, cleanVal);
+    for (const alias of aliases) {
+        setRuntimeKey(alias, cleanVal);
     }
 
     if (persistToFile) {
@@ -116,12 +118,18 @@ export function updateApiKey(envKey, value, { persistToFile = false } = {}) {
             current[canonicalKey] = cleanVal;
         } else {
             delete current[canonicalKey];
+            for (const alias of aliases) {
+                delete current[alias];
+            }
         }
         writeJsonAtomic(keysPath, current, { mode: 0o600 });
         reloadKeys();
     }
 
-    return { envKey: canonicalKey, configured: Boolean(hasKey(canonicalKey)) };
+    return {
+        envKey: canonicalKey,
+        configured: Boolean(hasKey(canonicalKey) || aliases.some((a) => hasKey(a))),
+    };
 }
 
 // ---------------------------------------------------------------------------
