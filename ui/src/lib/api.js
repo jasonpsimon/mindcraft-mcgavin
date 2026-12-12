@@ -134,7 +134,7 @@ export const CLOUD_PROVIDER_MODELS = [
   { provider: 'openai', envKey: 'OPENAI_API_KEY', label: 'OpenAI', api: 'openai', defaultModel: 'gpt-4o-mini' },
   { provider: 'anthropic', envKey: 'ANTHROPIC_API_KEY', label: 'Anthropic (Claude)', api: 'anthropic', defaultModel: 'claude-sonnet-4-20250514' },
   { provider: 'google', envKey: 'GEMINI_API_KEY', label: 'Google Gemini', api: 'google', defaultModel: 'gemini-2.5-flash' },
-  { provider: 'groq', envKey: 'GROQ_API_KEY', label: 'Groq', api: 'groq', defaultModel: 'llama-3.3-70b-versatile' },
+  { provider: 'groq', envKey: 'GROQCLOUD_API_KEY', label: 'Groq', api: 'groq', defaultModel: 'llama-3.3-70b-versatile' },
   { provider: 'deepseek', envKey: 'DEEPSEEK_API_KEY', label: 'DeepSeek', api: 'deepseek', defaultModel: 'deepseek-chat' },
   { provider: 'openrouter', envKey: 'OPENROUTER_API_KEY', label: 'OpenRouter', api: 'openrouter', defaultModel: 'openai/gpt-4o-mini' },
 ];

@@ -37,6 +37,7 @@ export function isSafeExternalUrl(rawUrl) {
 export function isLocalAppUrl(rawUrl, allowedPort) {
     try {
         const parsed = new URL(String(rawUrl || ''));
+        if (parsed.protocol !== 'http:') return false;
         const isLoopback =
             parsed.hostname === 'localhost' ||
             parsed.hostname === '127.0.0.1' ||
@@ -45,4 +46,16 @@ export function isLocalAppUrl(rawUrl, allowedPort) {
     } catch {
         return false;
     }
+}
+
+/**
+ * Classify a renderer navigation or window.open target:
+ * - 'local': same local MindServer HTTP origin (allowed inside Electron)
+ * - 'external': safe http/https URL (blocked inside Electron, handed to OS browser)
+ * - 'block': anything else (file://, data:, javascript:, custom schemes — blocked completely)
+ */
+export function classifyNavigationTarget(rawUrl, allowedPort) {
+    if (isLocalAppUrl(rawUrl, allowedPort)) return 'local';
+    if (isSafeExternalUrl(rawUrl)) return 'external';
+    return 'block';
 }

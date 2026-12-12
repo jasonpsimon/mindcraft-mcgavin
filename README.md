@@ -136,7 +136,7 @@ Prefer a point-and-click app with zero JSON editing? **mindcraft-mcgavin** ships
 - **Prebuilt Releases ([Latest Release](https://github.com/jasonpsimon/mindcraft-mcgavin/releases/latest)):**
   - **Windows:** `...-win-x64-setup.exe` (installer) or `...-win-x64-portable.exe` (portable)
   - **macOS:** `...-mac-arm64.dmg` (Apple Silicon M1–M4) or `...-mac-x64.dmg` (Intel)
-  - **Linux:** `...-linux-x86_64.AppImage` (`chmod +x` and run)
+  - **Linux:** `...-linux-x64.AppImage` (`chmod +x` and run)
   - *(Unsigned builds: on first run, Windows SmartScreen → **More info → Run anyway**; macOS Gatekeeper → **Right-click → Open** or allow in Privacy & Security.)*
 - **Run or Build Locally from Source:**
 ```bash
@@ -157,7 +157,7 @@ npm run desktop:build:mac     # macOS .dmg (arm64 + x64)
 git clone https://github.com/jasonpsimon/mindcraft-mcgavin.git
 cd mindcraft-mcgavin
 npm install
-npm test   # runs the Vitest suite (37 files, 228 tests)
+npm test   # runs the Vitest suite
 ```
 
 Configure your bot profile (e.g., `McGavin.json`) using **any** engine:
@@ -263,8 +263,10 @@ src/
 │   └── _model_map.js               # Dynamic provider discovery + engine-agnostic aliases
 ├── oracle/                         # Client-side cubiomes-WASM structure oracle + level.dat seed discovery
 ├── observability/                  # Structured JSONL telemetry streams (StateTicker, Damage, LLM, Recall, Skill, Path)
-└── mindcraft/                      # MindServer web dashboard (live status colors + item/armor icons)
-tests/                              # 33 Vitest suites (200 tests) covering planner, safety, models & skills
+└── mindcraft/                      # MindServer web dashboard & REST control plane
+desktop/                            # Electron desktop shell, OS keychain secret store & tray
+ui/                                 # Shared Vite + React + Tailwind Companion Control Center UI
+tests/                              # Vitest suites covering planner, safety, models, skills, API & desktop shell
 ```
 
 ---

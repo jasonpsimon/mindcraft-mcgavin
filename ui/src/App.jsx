@@ -115,6 +115,9 @@ export default function App() {
         load_memory: cfg.load_memory ?? true,
         allow_vision: Boolean(cfg.allow_vision),
         render_bot_view: Boolean(cfg.render_bot_view),
+        deterministic_survivor: cfg.deterministic_survivor ?? true,
+        structured_self_prompting: cfg.structured_self_prompting ?? true,
+        use_context_builder: cfg.use_context_builder ?? true,
       };
 
       return new Promise((resolve) => {

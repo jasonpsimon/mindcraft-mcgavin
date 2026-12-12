@@ -3,7 +3,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-import { probeLocalEngines, testOpenAICompatibleConnection } from '../../src/mindcraft/llm_prober.js';
+import { probeLocalEngines, testOpenAICompatibleConnection, validateProbeUrl } from '../../src/mindcraft/llm_prober.js';
 import { parseLanAnnouncement, LanWorldScanner } from '../../src/mindcraft/lan_discovery.js';
 import { clearRuntimeKeys, reloadKeys } from '../../src/utils/keys.js';
 import { createMindServer, closeMindServer, registerAgent } from '../../src/mindcraft/mindserver.js';
@@ -127,6 +127,24 @@ describe('Phase D1 — MindServer Control & Discovery APIs', () => {
             expect(partialRes.chatOk).toBe(true);
             expect(partialRes.jsonSchemaOk).toBe(false);
             expect(partialRes.jsonSchemaNote).toContain('auto-fallback');
+        });
+
+        it('blocks cloud metadata and non-HTTP(S) URLs in SSRF guard', async () => {
+            expect(validateProbeUrl('http://169.254.169.254/latest/meta-data/').ok).toBe(false);
+            expect(validateProbeUrl('http://metadata.google.internal/computeMetadata/v1/').ok).toBe(false);
+            expect(validateProbeUrl('file:///etc/passwd').ok).toBe(false);
+            expect(validateProbeUrl('http://0.0.0.0:8080/v1').ok).toBe(false);
+            expect(validateProbeUrl('http://127.0.0.1:11434/v1').ok).toBe(true);
+            expect(validateProbeUrl('https://api.openai.com/v1').ok).toBe(true);
+
+            const fakeFetch = vi.fn();
+            const blocked = await testOpenAICompatibleConnection({
+                baseUrl: 'http://169.254.169.254/latest/meta-data',
+                model: 'test',
+                fetchImpl: fakeFetch,
+            });
+            expect(blocked.ok).toBe(false);
+            expect(fakeFetch).not.toHaveBeenCalled();
         });
     });
 
@@ -335,6 +353,60 @@ describe('Phase D1 — MindServer Control & Discovery APIs', () => {
                 survivorTotal: 4,
                 survivorCurrentGoal: 'Craft stone pickaxe',
             });
+        });
+
+        it('blocks cross-origin browser requests, maps GROQ_API_KEY alias, and secures keys.json', async () => {
+            const crossOrigin = await fetch(`${baseUrl}/api/health`, {
+                headers: { Origin: 'https://evil.example' },
+            });
+            expect(crossOrigin.status).toBe(403);
+
+            // Both GROQ_API_KEY (legacy UI) and GROQCLOUD_API_KEY resolve to canonical GROQCLOUD_API_KEY
+            const groqRes = await fetch(`${baseUrl}/api/keys`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ envKey: 'GROQ_API_KEY', value: 'gsk-test-key', persistToFile: true }),
+            });
+            expect(groqRes.status).toBe(200);
+            const groqBody = await groqRes.json();
+            expect(groqBody.envKey).toBe('GROQCLOUD_API_KEY');
+            expect(groqBody.configured).toBe(true);
+
+            const keysStat = fs.statSync(path.join(tmpDir, 'keys.json'));
+            if (process.platform !== 'win32') {
+                expect(keysStat.mode & 0o777).toBe(0o600);
+            }
+
+            // Verify settings_spec preserves McGavin keys
+            const spec = JSON.parse(fs.readFileSync(path.resolve('src/mindcraft/public/settings_spec.json'), 'utf8'));
+            expect(spec).toHaveProperty('profile_fp');
+            expect(spec).toHaveProperty('use_context_builder');
+            expect(spec).toHaveProperty('deterministic_survivor');
+            expect(spec).toHaveProperty('structured_self_prompting');
+        });
+
+        it('enforces per-session Bearer auth token when configured', async () => {
+            await closeMindServer();
+            server = createMindServer(false, 0, { authToken: 'secret-desktop-token' });
+            if (!server.listening) {
+                await new Promise((resolve) => server.once('listening', resolve));
+            }
+            const addr = server.address();
+            const host = addr.family === 'IPv6' ? `[${addr.address}]` : addr.address;
+            const authedBase = `http://${host}:${addr.port}`;
+
+            const unauth = await fetch(`${authedBase}/api/health`);
+            expect(unauth.status).toBe(401);
+
+            const wrong = await fetch(`${authedBase}/api/health`, {
+                headers: { Authorization: 'Bearer wrong-token' },
+            });
+            expect(wrong.status).toBe(401);
+
+            const ok = await fetch(`${authedBase}/api/health`, {
+                headers: { Authorization: 'Bearer secret-desktop-token' },
+            });
+            expect(ok.status).toBe(200);
         });
     });
 });
