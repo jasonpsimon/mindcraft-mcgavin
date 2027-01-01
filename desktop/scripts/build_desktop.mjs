@@ -43,7 +43,7 @@ if (!fs.existsSync(UI_BUNDLE)) {
 
 // 2. Read Electron version from desktop/node_modules/electron so electron-builder
 //    does not need electron installed in root node_modules.
-let electronVersion = '35.0.0';
+let electronVersion = '45.8.3';
 try {
     const pkg = JSON.parse(fs.readFileSync(ELECTRON_PKG_JSON, 'utf8'));
     if (pkg.version) electronVersion = pkg.version;
